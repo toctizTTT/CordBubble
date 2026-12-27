@@ -28,10 +28,6 @@ class OnboardingActivity : AppCompatActivity() {
     private var availableUpdate: AppUpdateManager.UpdateInfo? = null
     private var pendingInstallApk: File? = null
 
-class OnboardingActivity : AppCompatActivity() {
-
-    private lateinit var binding: ActivityOnboardingBinding
-
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
