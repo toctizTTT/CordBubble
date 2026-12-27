@@ -3,7 +3,7 @@
 Ứng dụng Android bong bóng chat Discord nổi kiểu Zalo — hỗ trợ Android 9 (API 28) đến Android 15 (API 35), tương thích đa hãng máy (Xiaomi/HyperOS/MIUI, Samsung OneUI, Oppo/Realme/OnePlus ColorOS, Vivo/iQOO, Huawei/Honor, Pixel/AOSP) và tùy biến sâu với Live Preview trực tiếp.
 
 ## Tải APK mới nhất
-- [Tải CordBubble-debug.apk](https://github.com/toctizTTT/CordBubble/releases/download/latest/CordBubble-debug.apk)
+- [Tải bản phát hành mới nhất (CordBubble Releases)](https://github.com/toctizTTT/CordBubble/releases/latest)
 
 ## Tính năng nổi bật
 - **Bong bóng nổi kiểu Zalo**: Kéo thả mượt với `SpringAnimation` + `VelocityTracker`, vùng hủy `X` hút nam châm, tự nép mép và làm mờ khi rảnh, giữ tỉ lệ vị trí khi xoay ngang/dọc.
