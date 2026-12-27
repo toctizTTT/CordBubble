@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CordBubble</string>
+    <string name="app_tagline">Bong bóng chat Discord nổi kiểu Zalo — mượt, gọn, đa thiết bị</string>
+    <string name="tile_label">CordBubble</string>
+
+    <!-- Notification Channel -->
+    <string name="notif_channel_service">Dịch vụ bong bóng nổi</string>
+    <string name="notif_channel_service_desc">Giữ bong bóng Discord hoạt động nền ổn định.</string>
+    <string name="notif_channel_messages">Tin nhắn Discord</string>
+    <string name="notif_channel_messages_desc">Thông báo tin nhắn mới từ bong bóng CordBubble.</string>
+    <string name="notif_service_title">CordBubble đang chạy</string>
+    <string name="notif_service_text">Chạm để mở hoặc thu gọn bong bóng chat</string>
+    <string name="notif_action_toggle">Mở / Thu gọn</string>
+    <string name="notif_action_stop">Tắt</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">Thiết lập CordBubble</string>
+    <string name="onboarding_subtitle">Hoàn tất các bước quyền bên dưới để bong bóng chạy ổn định trên %1$s.</string>
+    <string name="perm_overlay_title">Hiển thị trên ứng dụng khác</string>
+    <string name="perm_overlay_desc">Bắt buộc để vẽ bong bóng và khung chat nổi.</string>
+    <string name="perm_notif_title">Cho phép thông báo</string>
+    <string name="perm_notif_desc">Bắt buộc trên Android 13+ để giữ dịch vụ nền và báo tin.</string>
+    <string name="perm_battery_title">Bỏ qua tối ưu pin</string>
+    <string name="perm_battery_desc">Khuyên dùng để hệ thống không tự tắt bong bóng khi chơi game.</string>
+    <string name="perm_oem_title">Cài đặt nền riêng (%1$s)</string>
+    <string name="perm_oem_desc">Bật Tự khởi chạy / Cửa sổ nổi nền để không bị bóp bởi hãng máy.</string>
+    <string name="perm_status_done">Đã cấp</string>
+    <string name="perm_status_missing">Cần cấp</string>
+    <string name="perm_status_optional">Khuyên dùng</string>
+    <string name="btn_login_discord">Đăng nhập Discord</string>
+    <string name="btn_start_bubble">Bật bong bóng ngay</string>
+    <string name="btn_stop_bubble">Tắt bong bóng</string>
+    <string name="btn_customize">Tùy biến bong bóng</string>
+    <string name="btn_settings">Cài đặt</string>
+    <string name="btn_grant">Cấp</string>
+    <string name="btn_open_guide">Mở</string>
+
+    <!-- Login -->
+    <string name="login_title">Đăng nhập Discord</string>
+    <string name="login_subtitle">Phiên đăng nhập lưu trực tiếp trong WebView bảo mật của máy.</string>
+    <string name="login_done_confirm">Đã đăng nhập xong</string>
+    <string name="login_waiting">Đang tải Discord…</string>
+    <string name="login_detected">Đã phát hiện đăng nhập! Đang lưu…</string>
+
+    <!-- Customize -->
+    <string name="custom_title">Tùy biến bong bóng</string>
+    <string name="custom_preview_hint">Kéo thử bong bóng hoặc chạm để xem chuyển động. Mọi thay đổi áp dụng nóng ngay!</string>
+    <string name="custom_presets">Preset 1 chạm</string>
+    <string name="preset_classic">Zalo Cổ điển</string>
+    <string name="preset_neon">Neon Tím</string>
+    <string name="preset_minimal">Tối giản</string>
+    <string name="preset_gaming">Chơi game</string>
+    <string name="custom_shape">Hình dáng bong bóng</string>
+    <string name="shape_circle">Tròn</string>
+    <string name="shape_squircle">Squircle</string>
+    <string name="shape_rounded">Bo vuông</string>
+    <string name="shape_hexagon">Lục giác</string>
+    <string name="custom_avatar">Ảnh đại diện bong bóng</string>
+    <string name="btn_pick_avatar">Chọn ảnh từ thư viện</string>
+    <string name="btn_reset_avatar">Dùng logo mặc định</string>
+    <string name="custom_bubble_section">Ngoại hình bong bóng</string>
+    <string name="custom_panel_section">Khung chat &amp; hành vi</string>
+    <string name="custom_colors">Màu viền &amp; nền</string>
+    <string name="label_bubble_size">Kích thước bóng: %1$d dp</string>
+    <string name="label_border_width">Độ dày viền: %1$d dp</string>
+    <string name="label_bubble_alpha">Độ rõ khi hoạt động: %1$d%%</string>
+    <string name="label_idle_alpha">Độ mờ khi rảnh: %1$d%%</string>
+    <string name="label_panel_width">Chiều rộng khung chat: %1$d%%</string>
+    <string name="label_panel_height">Chiều cao khung chat: %1$d%%</string>
+    <string name="label_panel_alpha">Độ mờ nền khung: %1$d%%</string>
+    <string name="label_snap_edge">Tự nép mép màn hình</string>
+    <string name="label_auto_dim">Tự làm mờ khi rảnh</string>
+    <string name="label_show_shadow">Đổ bóng nổi</string>
+    <string name="label_show_badge">Hiển thị chấm đỏ tin chưa đọc</string>
+    <string name="label_haptic">Rung phản hồi nhẹ</string>
+    <string name="btn_apply_now">Áp dụng nóng</string>
+    <string name="btn_reset_all">Khôi phục mặc định</string>
+    <string name="msg_style_applied">Đã cập nhật giao diện bong bóng!</string>
+    <string name="msg_avatar_saved">Đã lưu ảnh đại diện mới!</string>
+    <string name="msg_avatar_error">Không thể đọc ảnh đã chọn.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Cài đặt CordBubble</string>
+    <string name="settings_ram_mode">Chế độ quản lý RAM</string>
+    <string name="ram_active">ACTIVE — Giữ kết nối đầy đủ</string>
+    <string name="ram_standby">STANDBY — Đóng băng hiệu ứng khi ẩn (khuyên dùng)</string>
+    <string name="ram_hibernated">HIBERNATED — Tiết kiệm RAM tối đa</string>
+    <string name="settings_layout_section">Giao diện Web &amp; Chế độ an toàn</string>
+    <string name="label_compact_css">CSS thu gọn kiểu Zalo</string>
+    <string name="desc_compact_css">Tối ưu khoảng cách tin nhắn và khung nhập liệu cho cửa sổ nổi.</string>
+    <string name="label_safe_mode">Chế độ an toàn (tắt CSS tùy chỉnh)</string>
+    <string name="desc_safe_mode">Dùng nếu Discord cập nhật giao diện làm lệch bố cục.</string>
+    <string name="label_dnd_badge">Bắt chấm đỏ từ tiêu đề (cả khi DND)</string>
+    <string name="desc_dnd_badge">Theo dõi thẻ tiêu đề để vẫn hiện số tin chưa đọc.</string>
+    <string name="settings_system_section">Hệ thống &amp; Tài khoản</string>
+    <string name="btn_open_oem_settings">Mở quyền nền của hãng máy</string>
+    <string name="btn_open_overlay_settings">Mở quyền Hiển thị trên ứng dụng</string>
+    <string name="btn_reload_webview">Tải lại Discord Web</string>
+    <string name="btn_relogin">Đăng nhập lại Discord</string>
+    <string name="btn_clear_cache">Xóa bộ nhớ đệm WebView</string>
+    <string name="msg_cache_cleared">Đã xóa bộ nhớ đệm WebView.</string>
+    <string name="msg_overlay_required">Vui lòng cấp quyền Hiển thị trên ứng dụng khác trước.</string>
+    <string name="msg_reloaded">Đã gửi lệnh tải lại Discord Web.</string>
+
+    <!-- Overlay -->
+    <string name="overlay_title_discord">Discord</string>
+    <string name="overlay_dismiss_hint">Thả vào đây để đóng</string>
+    <string name="overlay_open_browser">Mở trình duyệt</string>
+    <string name="overlay_tab_home">Kênh chính</string>
+    <string name="overlay_render_recovered">Đã tự khôi phục giao diện Discord</string>
+
+    <!-- File / External Link Proxy -->
+    <string name="chooser_pick_file">Chọn tệp gửi lên Discord</string>
+    <string name="chooser_open_link">Mở liên kết bằng</string>
+    <string name="msg_no_browser">Không tìm thấy ứng dụng trình duyệt phù hợp.</string>
+    <string name="msg_picker_failed">Không thể mở bộ chọn tệp.</string>
+
+    <!-- Diagnostics -->
+    <string name="info_device_format">Thiết bị: %1$s • Android %2$s (API %3$d)\nWebView: %4$s</string>
+    <string name="info_security_note">Bảo mật: KHÔNG dùng @JavascriptInterface • KHÔNG đọc token/cookie • Khóa chặt miền discord.com</string>
+    <string name="version_format">Phiên bản %1$s</string>
+</resources>

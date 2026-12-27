@@ -1,0 +1,25 @@
+# Keep CordBubble application classes referenced from XML/Manifest
+-keep class com.cordbubble.app.CordBubbleApp { *; }
+-keep class com.cordbubble.app.service.** { *; }
+-keep class com.cordbubble.app.ui.** { *; }
+-keep class com.cordbubble.app.overlay.** { *; }
+-keep class com.cordbubble.app.config.BubbleStyleConfig { *; }
+
+# AndroidX WebKit
+-keep class androidx.webkit.** { *; }
+-dontwarn androidx.webkit.**
+
+# DynamicAnimation
+-keep class androidx.dynamicanimation.** { *; }
+
+# Reflection used only for read-only OEM system property lookup
+-keepclassmembers class android.os.SystemProperties {
+    public static java.lang.String get(java.lang.String, java.lang.String);
+}
+
+# Remove verbose debug logs in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+}

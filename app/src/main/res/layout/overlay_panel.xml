@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.cordbubble.app.overlay.BackAwareFrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/panelRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="6dp">
+
+    <LinearLayout
+        android:id="@+id/panelCard"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_panel_shell"
+        android:clipToOutline="true"
+        android:elevation="12dp"
+        android:orientation="vertical">
+
+        <!-- Header -->
+        <LinearLayout
+            android:id="@+id/panelHeader"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/overlay_header_height"
+            android:background="@drawable/bg_panel_header"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@string/app_name"
+                android:src="@drawable/ic_bubble_brand"
+                android:tint="@color/brand_primary" />
+
+            <TextView
+                android:id="@+id/tvPanelTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/overlay_title_discord"
+                android:textColor="@color/overlay_text"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnPanelReload"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/btn_reload_webview"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_refresh"
+                android:tint="@color/overlay_text_muted" />
+
+            <ImageButton
+                android:id="@+id/btnPanelCustomize"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/btn_customize"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_palette"
+                android:tint="@color/overlay_text_muted" />
+
+            <ImageButton
+                android:id="@+id/btnPanelExternal"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/overlay_open_browser"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_open_external"
+                android:tint="@color/overlay_text_muted" />
+
+            <ImageButton
+                android:id="@+id/btnPanelMinimize"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/notif_action_toggle"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_minimize"
+                android:tint="@color/overlay_text" />
+        </LinearLayout>
+
+        <!-- Zalo-style Quick Channel Switcher Bar -->
+        <HorizontalScrollView
+            android:id="@+id/channelTabScroll"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="@color/overlay_tab_bar_bg"
+            android:fillViewport="false"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/channelTabContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp" />
+        </HorizontalScrollView>
+
+        <ProgressBar
+            android:id="@+id/panelProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:indeterminate="true"
+            android:indeterminateTint="@color/brand_primary"
+            android:visibility="gone" />
+
+        <!-- WebView Host -->
+        <FrameLayout
+            android:id="@+id/webViewContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="@color/overlay_panel_bg" />
+
+    </LinearLayout>
+
+</com.cordbubble.app.overlay.BackAwareFrameLayout>

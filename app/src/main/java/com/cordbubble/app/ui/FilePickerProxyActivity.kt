@@ -1,0 +1,195 @@
+package com.cordbubble.app.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.webkit.ValueCallback
+import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import com.cordbubble.app.R
+import java.util.concurrent.atomic.AtomicBoolean
+
+class FilePickerProxyActivity : AppCompatActivity() {
+
+    private val delivered = AtomicBoolean(false)
+    private val watchdogHandler = Handler(Looper.getMainLooper())
+    private var launchedPicker = false
+
+    private val watchdogRunnable = Runnable {
+        if (!launchedPicker || isFinishing) {
+            finishWithResult(null)
+        }
+    }
+
+    private val singleMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        finishWithResult(uri?.let { arrayOf(it) })
+    }
+
+    private val multipleMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris: List<Uri> ->
+        finishWithResult(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    private val documentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            finishWithResult(null)
+            return@registerForActivityResult
+        }
+        val data = result.data!!
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) {
+            data.data?.let { uris.add(it) }
+        }
+        finishWithResult(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (pendingCallback == null) {
+            finish()
+            return
+        }
+
+        // HyperOS/MIUI watchdog: avoid permanently hung WebView file chooser callback
+        watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_TIMEOUT_MS)
+
+        if (savedInstanceState == null) {
+            launchPicker()
+        }
+    }
+
+    private fun launchPicker() {
+        val acceptTypes = intent.getStringArrayExtra(EXTRA_ACCEPT_TYPES) ?: emptyArray()
+        val allowMultiple = intent.getBooleanExtra(EXTRA_ALLOW_MULTIPLE, false)
+        val normalizedTypes = acceptTypes.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+
+        val isImageOrVideoOnly = normalizedTypes.isNotEmpty() && normalizedTypes.all {
+            it.startsWith("image/") || it.startsWith("video/")
+        }
+
+        try {
+            launchedPicker = true
+            if (isImageOrVideoOnly && ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(this)) {
+                val mediaType = when {
+                    normalizedTypes.all { it.startsWith("image/") } ->
+                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                    normalizedTypes.all { it.startsWith("video/") } ->
+                        ActivityResultContracts.PickVisualMedia.VideoOnly
+                    else ->
+                        ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                }
+                val req = PickVisualMediaRequest(mediaType)
+                if (allowMultiple) {
+                    multipleMediaLauncher.launch(req)
+                } else {
+                    singleMediaLauncher.launch(req)
+                }
+            } else {
+                val docIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (normalizedTypes.size == 1 && normalizedTypes[0].contains('/')) {
+                        normalizedTypes[0]
+                    } else {
+                        "*/*"
+                    }
+                    if (normalizedTypes.size > 1) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, normalizedTypes.toTypedArray())
+                    }
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                documentLauncher.launch(Intent.createChooser(docIntent, getString(R.string.chooser_pick_file)))
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.msg_picker_failed, Toast.LENGTH_SHORT).show()
+            finishWithResult(null)
+        }
+    }
+
+    private fun finishWithResult(uris: Array<Uri>?) {
+        watchdogHandler.removeCallbacks(watchdogRunnable)
+        if (delivered.compareAndSet(false, true)) {
+            val cb = pendingCallback
+            pendingCallback = null
+            try {
+                cb?.onReceiveValue(uris)
+            } catch (_: Exception) {
+                // Ignore if WebView was destroyed while picker was open
+            }
+        }
+        if (!isFinishing) {
+            finish()
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    override fun onDestroy() {
+        watchdogHandler.removeCallbacks(watchdogRunnable)
+        if (!isChangingConfigurations && delivered.compareAndSet(false, true)) {
+            val cb = pendingCallback
+            pendingCallback = null
+            try {
+                cb?.onReceiveValue(null)
+            } catch (_: Exception) {
+                // Safe cancel
+            }
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val EXTRA_ACCEPT_TYPES = "extra_accept_types"
+        private const val EXTRA_ALLOW_MULTIPLE = "extra_allow_multiple"
+        private const val WATCHDOG_TIMEOUT_MS = 180_000L
+
+        @Volatile
+        private var pendingCallback: ValueCallback<Array<Uri>>? = null
+
+        fun launch(
+            context: Context,
+            acceptTypes: Array<String>,
+            allowMultiple: Boolean,
+            callback: ValueCallback<Array<Uri>>
+        ) {
+            // Cancel any stale callback so WebView never stays stuck
+            pendingCallback?.let { old ->
+                try {
+                    old.onReceiveValue(null)
+                } catch (_: Exception) {
+                }
+            }
+            pendingCallback = callback
+
+            val intent = Intent(context, FilePickerProxyActivity::class.java).apply {
+                putExtra(EXTRA_ACCEPT_TYPES, acceptTypes)
+                putExtra(EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                pendingCallback = null
+                try {
+                    callback.onReceiveValue(null)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+}

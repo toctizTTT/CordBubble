@@ -1,0 +1,124 @@
+package com.cordbubble.app.ui
+
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import com.cordbubble.app.R
+import com.cordbubble.app.config.AppPrefs
+import com.cordbubble.app.databinding.ActivityLoginBinding
+import com.cordbubble.app.service.BubbleOverlayService
+import com.cordbubble.app.web.DiscordWebEngine
+
+class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
+
+    private lateinit var binding: ActivityLoginBinding
+    private var webEngine: DiscordWebEngine? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var loginCompleted = false
+
+    private val urlPollRunnable = object : Runnable {
+        override fun run() {
+            if (loginCompleted || isFinishing) return
+            val currentUrl = webEngine?.webView?.url.orEmpty()
+            if (isAuthenticatedDiscordUrl(currentUrl)) {
+                completeLogin(currentUrl)
+                return
+            }
+            mainHandler.postDelayed(this, 1200L)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityLoginBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        binding.btnBack.setOnClickListener { finish() }
+        binding.btnConfirmDone.setOnClickListener {
+            completeLogin(webEngine?.webView?.url ?: "https://discord.com/channels/@me")
+        }
+
+        val engine = DiscordWebEngine(this, this)
+        webEngine = engine
+        binding.loginWebContainer.addView(
+            engine.webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        engine.setPanelVisible(true)
+        engine.loadUrl("https://discord.com/login")
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webEngine?.goBackInPage() != true) {
+                    finish()
+                }
+            }
+        })
+
+        // Layer 2: gentle URL polling fallback for SPA login transitions
+        mainHandler.postDelayed(urlPollRunnable, 1500L)
+    }
+
+    // Layer 1: Bridge SPA route / DOM readiness detection
+    override fun onRouteChanged(path: String, channelId: String, title: String, isAppReady: Boolean) {
+        if (isAppReady || path.startsWith("/channels")) {
+            AppPrefs.lastDiscordPath = if (path.startsWith("/channels")) path else "/channels/@me"
+            completeLogin("https://discord.com${AppPrefs.lastDiscordPath}")
+        }
+    }
+
+    override fun onUnreadChanged(count: Int, hasDot: Boolean) {
+        // Not needed during login screen
+    }
+
+    override fun onNotificationReceived(notifId: String, title: String, body: String, path: String) {
+        // Not needed during login screen
+    }
+
+    override fun onPageLoading(isLoading: Boolean) {
+        binding.loginProgress.visibility = if (isLoading) View.VISIBLE else View.GONE
+        val currentUrl = webEngine?.webView?.url.orEmpty()
+        if (!isLoading && isAuthenticatedDiscordUrl(currentUrl)) {
+            completeLogin(currentUrl)
+        }
+    }
+
+    override fun onRenderProcessRecovered() {
+        binding.tvLoginStatus.text = getString(R.string.overlay_render_recovered)
+    }
+
+    private fun isAuthenticatedDiscordUrl(url: String): Boolean {
+        return url.startsWith("https://discord.com/channels") ||
+            url.startsWith("https://discord.com/app")
+    }
+
+    private fun completeLogin(url: String) {
+        if (loginCompleted) return
+        loginCompleted = true
+        mainHandler.removeCallbacks(urlPollRunnable)
+        AppPrefs.isLoggedInConfirmed = true
+        if (url.contains("/channels")) {
+            val idx = url.indexOf("/channels")
+            if (idx >= 0) {
+                AppPrefs.lastDiscordPath = url.substring(idx)
+            }
+        }
+        binding.tvLoginStatus.text = getString(R.string.login_detected)
+        BubbleOverlayService.reloadWeb(this)
+        mainHandler.postDelayed({ finish() }, 550L)
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(urlPollRunnable)
+        webEngine?.destroy()
+        webEngine = null
+        super.onDestroy()
+    }
+}
