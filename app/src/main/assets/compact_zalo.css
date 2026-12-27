@@ -1,0 +1,97 @@
+/* CordBubble Compact Zalo-style Layout
+ * Uses only semantic attributes and stable class prefixes (never random hashes).
+ * Toggleable at runtime via Settings -> Safe Mode.
+ */
+
+html, body {
+    overscroll-behavior: contain !important;
+    -webkit-tap-highlight-color: transparent !important;
+}
+
+/* Narrow the guild rail gently on compact floating panels */
+@media (max-width: 560px) {
+    nav[class*="guilds_"],
+    [class*="guilds_"] {
+        width: 56px !important;
+        min-width: 56px !important;
+    }
+
+    div[class*="sidebar_"],
+    aside[class*="sidebar_"] {
+        width: 196px !important;
+        min-width: 180px !important;
+        max-width: 220px !important;
+    }
+
+    /* Tighten message container padding for chat-bubble ergonomics */
+    [class*="chatContent_"] main,
+    [class*="messagesWrapper_"] {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+
+    [class*="scrollerContent_"] {
+        padding-bottom: 12px !important;
+    }
+
+    [class*="message_"] {
+        padding-top: 2px !important;
+        padding-bottom: 2px !important;
+    }
+
+    /* Compact composer bar so keyboard leaves plenty of message height */
+    form[class*="form_"] {
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+        margin-bottom: 4px !important;
+    }
+
+    [class*="channelTextArea_"] {
+        margin-bottom: 4px !important;
+        border-radius: 14px !important;
+    }
+
+    [class*="textArea_"] {
+        min-height: 38px !important;
+    }
+
+    /* Keep top toolbar compact */
+    section[class*="title_"],
+    header[class*="toolbar_"] {
+        min-height: 42px !important;
+        height: 42px !important;
+    }
+
+    /* Hide desktop-only clutter */
+    [class*="typingDots_"] {
+        font-size: 11px !important;
+    }
+
+    [class*="container_"] [class*="inviteToolbar_"],
+    [class*="notice_"][role="alert"] {
+        max-height: 36px !important;
+        overflow: hidden !important;
+    }
+
+    /* Hide horizontal scrollbars inside compact panel */
+    ::-webkit-scrollbar {
+        width: 3px !important;
+        height: 3px !important;
+    }
+
+    ::-webkit-scrollbar-thumb {
+        background: rgba(148, 163, 184, 0.35) !important;
+        border-radius: 4px !important;
+    }
+}
+
+/* Smooth readable text sizing for mobile overlay */
+[class*="markup_"] {
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+}
+
+img[class*="imageZoom_"],
+[class*="imageWrapper_"] {
+    max-width: 100% !important;
+}

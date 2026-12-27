@@ -1,0 +1,155 @@
+package com.cordbubble.app.config
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.max
+
+object AppPrefs {
+    private const val PREFS_NAME = "cordbubble_prefs"
+    private const val KEY_STYLE_JSON = "style_json"
+    private const val KEY_POS_X_RATIO = "bubble_pos_x_ratio"
+    private const val KEY_POS_Y_RATIO = "bubble_pos_y_ratio"
+    private const val KEY_LOGGED_IN = "discord_logged_in"
+    private const val KEY_RAM_MODE = "ram_mode"
+    private const val KEY_COMPACT_CSS = "compact_css_enabled"
+    private const val KEY_SAFE_MODE = "safe_mode_enabled"
+    private const val KEY_DND_BADGE = "dnd_title_badge_enabled"
+    private const val KEY_LAST_PATH = "last_discord_path"
+    private const val AVATAR_FILE_NAME = "custom_avatar.png"
+
+    private lateinit var prefs: SharedPreferences
+    private lateinit var filesDir: File
+
+    fun init(context: Context) {
+        val app = context.applicationContext
+        prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        filesDir = app.filesDir
+    }
+
+    var styleConfig: BubbleStyleConfig
+        get() = BubbleStyleConfig.fromJson(prefs.getString(KEY_STYLE_JSON, null))
+        set(value) {
+            prefs.edit().putString(KEY_STYLE_JSON, value.clamped().toJson()).apply()
+        }
+
+    var bubblePosXRatio: Float
+        get() = prefs.getFloat(KEY_POS_X_RATIO, 0.96f).coerceIn(0f, 1f)
+        set(value) {
+            prefs.edit().putFloat(KEY_POS_X_RATIO, value.coerceIn(0f, 1f)).apply()
+        }
+
+    var bubblePosYRatio: Float
+        get() = prefs.getFloat(KEY_POS_Y_RATIO, 0.34f).coerceIn(0.05f, 0.92f)
+        set(value) {
+            prefs.edit().putFloat(KEY_POS_Y_RATIO, value.coerceIn(0.05f, 0.92f)).apply()
+        }
+
+    var isLoggedInConfirmed: Boolean
+        get() = prefs.getBoolean(KEY_LOGGED_IN, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LOGGED_IN, value).apply()
+        }
+
+    var ramMode: RamMode
+        get() = RamMode.fromKey(prefs.getString(KEY_RAM_MODE, RamMode.STANDBY.key))
+        set(value) {
+            prefs.edit().putString(KEY_RAM_MODE, value.key).apply()
+        }
+
+    var isCompactCssEnabled: Boolean
+        get() = prefs.getBoolean(KEY_COMPACT_CSS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_COMPACT_CSS, value).apply()
+        }
+
+    var isSafeModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SAFE_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SAFE_MODE, value).apply()
+        }
+
+    var isDndTitleBadgeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DND_BADGE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DND_BADGE, value).apply()
+        }
+
+    var lastDiscordPath: String
+        get() = prefs.getString(KEY_LAST_PATH, "/channels/@me") ?: "/channels/@me"
+        set(value) {
+            if (value.startsWith("/")) {
+                prefs.edit().putString(KEY_LAST_PATH, value).apply()
+            }
+        }
+
+    fun effectiveCompactCssEnabled(): Boolean = isCompactCssEnabled && !isSafeModeEnabled
+
+    fun saveCustomAvatarFromUri(context: Context, uri: Uri): String? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            val maxDim = 512
+            var sampleSize = 1
+            while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDim * 2) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val rawBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val side = minOf(rawBitmap.width, rawBitmap.height)
+            val cropX = (rawBitmap.width - side) / 2
+            val cropY = (rawBitmap.height - side) / 2
+            val square = Bitmap.createBitmap(rawBitmap, cropX, cropY, side, side)
+            val finalSide = minOf(side, 256)
+            val scaled = if (side != finalSide) {
+                Bitmap.createScaledBitmap(square, finalSide, finalSide, true)
+            } else {
+                square
+            }
+
+            val targetFile = File(filesDir, AVATAR_FILE_NAME)
+            FileOutputStream(targetFile).use { out ->
+                scaled.compress(Bitmap.CompressFormat.PNG, 92, out)
+            }
+
+            if (scaled !== square) scaled.recycle()
+            if (square !== rawBitmap) square.recycle()
+            rawBitmap.recycle()
+
+            targetFile.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun clearCustomAvatar() {
+        val file = File(filesDir, AVATAR_FILE_NAME)
+        if (file.exists()) {
+            file.delete()
+        }
+        styleConfig = styleConfig.copy(customAvatarPath = null)
+    }
+
+    fun loadCustomAvatarBitmap(path: String?): Bitmap? {
+        if (path.isNullOrBlank()) return null
+        val file = File(path)
+        if (!file.exists() || !file.isFile) return null
+        return try {
+            BitmapFactory.decodeFile(file.absolutePath)
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
