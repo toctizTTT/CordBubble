@@ -59,6 +59,7 @@ enum class TabBarMode(val key: String) {
 }
 
 data class DiscordUiConfig(
+    val schemaVersion: Int = SCHEMA_VERSION,
     val innerTheme: DiscordInnerTheme = DiscordInnerTheme.DEFAULT,
     val focusChatOnly: Boolean = false,
     val messageFontScalePercent: Int = 95,
@@ -67,15 +68,20 @@ data class DiscordUiConfig(
     val hideMessageAvatars: Boolean = false,
     val compactMediaEmbeds: Boolean = true,
     val gamingLiteCss: Boolean = true,
-    val syncInputAccent: Boolean = true
+    val syncInputAccent: Boolean = true,
+    val patcherEnabled: Boolean = true,
+    val telemetryBlockEnabled: Boolean = true,
+    val quickScrollPluginEnabled: Boolean = true
 ) {
     fun opaqueBackgroundColor(): Int = innerTheme.opaqueBgInt()
 
     fun clamped(): DiscordUiConfig = copy(
+        schemaVersion = SCHEMA_VERSION,
         messageFontScalePercent = messageFontScalePercent.coerceIn(80, 130)
     )
 
     fun toJson(): String = JSONObject().apply {
+        put("schemaVersion", SCHEMA_VERSION)
         put("innerTheme", innerTheme.key)
         put("focusChatOnly", focusChatOnly)
         put("messageFontScalePercent", messageFontScalePercent)
@@ -85,7 +91,50 @@ data class DiscordUiConfig(
         put("compactMediaEmbeds", compactMediaEmbeds)
         put("gamingLiteCss", gamingLiteCss)
         put("syncInputAccent", syncInputAccent)
+        put("patcherEnabled", patcherEnabled)
+        put("telemetryBlockEnabled", telemetryBlockEnabled)
+        put("quickScrollPluginEnabled", quickScrollPluginEnabled)
     }.toString()
+
+    /**
+     * Generates the unified boot & hot-reload contract consumed by window.__CordBubbleCore
+     * (Layers 1–4) with strict schemaVersion tracking.
+     */
+    fun buildBootConfigJson(safeMode: Boolean, accentColorInt: Int): String {
+        val accentHex = String.format("#%06X", 0xFFFFFF and accentColorInt)
+        return JSONObject().apply {
+            put("schemaVersion", SCHEMA_VERSION)
+            put("safeMode", safeMode)
+            put("patcherEnabled", patcherEnabled && !safeMode)
+            put("telemetryBlockEnabled", telemetryBlockEnabled && !safeMode)
+            put("plugins", JSONObject().apply {
+                put("no-telemetry", telemetryBlockEnabled && !safeMode)
+                put("gaming-motion-kill", gamingLiteCss && !safeMode)
+                put("media-clamp", compactMediaEmbeds && !safeMode)
+                put("clean-composer", !safeMode)
+                put("compact-header", hideDiscordHeader && !safeMode)
+                put("focus-chat", focusChatOnly && !safeMode)
+                put("hide-avatars", hideMessageAvatars && !safeMode)
+                put("quick-scroll-btn", quickScrollPluginEnabled && !safeMode)
+            })
+            put("tokens", JSONObject().apply {
+                put("bg", innerTheme.opaqueBgHex())
+                put("input", innerTheme.opaqueInputHex())
+                put("accent", accentHex)
+                put("textScale", messageFontScalePercent.coerceIn(80, 130))
+                put("density", messageDensity.key)
+                put("radius", "8px")
+            })
+            put("ui", JSONObject().apply {
+                put("focusChatOnly", focusChatOnly)
+                put("hideDiscordHeader", hideDiscordHeader)
+                put("hideMessageAvatars", hideMessageAvatars)
+                put("compactMediaEmbeds", compactMediaEmbeds)
+                put("gamingLiteCss", gamingLiteCss)
+                put("syncInputAccent", syncInputAccent)
+            })
+        }.toString()
+    }
 
     fun buildDynamicCss(accentColorInt: Int): String {
         val accentHex = String.format("#%06X", 0xFFFFFF and accentColorInt)
@@ -324,11 +373,15 @@ data class DiscordUiConfig(
     }
 
     companion object {
+        const val SCHEMA_VERSION = 2
+
         fun fromJson(raw: String?): DiscordUiConfig {
             if (raw.isNullOrBlank()) return DiscordUiConfig()
             return try {
                 val obj = JSONObject(raw)
+                // Backward-compatible migration from v1 (missing plugin fields default safely to true)
                 DiscordUiConfig(
+                    schemaVersion = SCHEMA_VERSION,
                     innerTheme = DiscordInnerTheme.fromKey(obj.optString("innerTheme")),
                     focusChatOnly = obj.optBoolean("focusChatOnly", false),
                     messageFontScalePercent = obj.optInt("messageFontScalePercent", 95),
@@ -337,7 +390,10 @@ data class DiscordUiConfig(
                     hideMessageAvatars = obj.optBoolean("hideMessageAvatars", false),
                     compactMediaEmbeds = obj.optBoolean("compactMediaEmbeds", true),
                     gamingLiteCss = obj.optBoolean("gamingLiteCss", true),
-                    syncInputAccent = obj.optBoolean("syncInputAccent", true)
+                    syncInputAccent = obj.optBoolean("syncInputAccent", true),
+                    patcherEnabled = obj.optBoolean("patcherEnabled", true),
+                    telemetryBlockEnabled = obj.optBoolean("telemetryBlockEnabled", true),
+                    quickScrollPluginEnabled = obj.optBoolean("quickScrollPluginEnabled", true)
                 ).clamped()
             } catch (_: Exception) {
                 DiscordUiConfig()

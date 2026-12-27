@@ -27,6 +27,9 @@ class CordBubbleApp : Application() {
     @Volatile
     var activeFilePickerListener: FilePickerBridgeListener? = null
 
+    @Volatile
+    var activeDiagnosticsProvider: (((String) -> Unit) -> Unit)? = null
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -55,6 +58,15 @@ class CordBubbleApp : Application() {
 
     fun notifyFilePickerClosed() {
         activeFilePickerListener?.onFilePickerClosed()
+    }
+
+    fun requestCoreDiagnostics(callback: (String) -> Unit) {
+        val provider = activeDiagnosticsProvider
+        if (provider != null) {
+            provider(callback)
+        } else {
+            callback("")
+        }
     }
 
     private fun createNotificationChannels() {

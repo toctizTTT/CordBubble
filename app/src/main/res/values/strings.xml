@@ -262,4 +262,14 @@
     <string name="update_err_invalid_url">Đường dẫn tệp cập nhật không hợp lệ.</string>
     <string name="update_err_download">Không tải xong tệp cập nhật. Vui lòng thử tải lại.</string>
     <string name="update_err_install">Không mở được trình cài đặt trên máy.</string>
+
+    <!-- Core Patcher & Plugin Controls (Swiss Minimal, plain Vietnamese) -->
+    <string name="section_core_plugins">LÕI TỐI ƯU &amp; TIỆN ÍCH</string>
+    <string name="label_patcher_enabled">Bật lõi tối ưu nhẹ cho Discord</string>
+    <string name="desc_patcher_enabled">Giúp tải gọn và tự tắt nếu Discord thay đổi cấu trúc mới.</string>
+    <string name="label_telemetry_block">Chặn gửi dữ liệu đo lường nền</string>
+    <string name="label_quick_scroll_plugin">Hiện nút cuộn nhanh xuống tin mới nhất</string>
+    <string name="btn_view_diagnostics">Xem thông tin chẩn đoán</string>
+    <string name="diag_dialog_title">Chẩn đoán lõi tối ưu</string>
+    <string name="diag_not_running">Bong bóng chưa bật. Hãy bật bong bóng trước để xem trạng thái trực tiếp.</string>
 </resources>

@@ -39,6 +39,7 @@ class ShapedBubbleContainer @JvmOverloads constructor(
     private var cachedAvatarPath: String? = null
     private var lastShaderSig: Long = Long.MIN_VALUE
     private val brandIcon: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_bubble_brand)?.mutate()
+    private val brandMonoIcon: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_notif_bubble)?.mutate()
 
     private val clipPath = Path()
     private val borderPath = Path()
@@ -204,15 +205,25 @@ class ShapedBubbleContainer @JvmOverloads constructor(
         val bmp = avatarBitmap
         if (bmp != null && !bmp.isRecycled) {
             canvas.drawBitmap(bmp, null, boundsRect, bitmapPaint)
-        } else if (brandIcon != null) {
-            val inset = (boundsRect.width() * 0.23f).toInt()
+        } else if (config.bubbleFillColor == DEFAULT_BRAND_RED && brandIcon != null) {
+            // Draw new #E31B1B + white wings logo full-bleed inside clipped Circle/Squircle/Rounded/Hexagon
             brandIcon.setBounds(
+                boundsRect.left.toInt(),
+                boundsRect.top.toInt(),
+                boundsRect.right.toInt(),
+                boundsRect.bottom.toInt()
+            )
+            brandIcon.draw(canvas)
+        } else if (brandMonoIcon != null) {
+            // Preserve user's custom fill color with centered transparent white emblem
+            val inset = (boundsRect.width() * 0.14f).toInt()
+            brandMonoIcon.setBounds(
                 (boundsRect.left + inset).toInt(),
                 (boundsRect.top + inset).toInt(),
                 (boundsRect.right - inset).toInt(),
                 (boundsRect.bottom - inset).toInt()
             )
-            brandIcon.draw(canvas)
+            brandMonoIcon.draw(canvas)
         }
 
         super.dispatchDraw(canvas)
@@ -222,5 +233,9 @@ class ShapedBubbleContainer @JvmOverloads constructor(
         if (config.borderWidthDp > 0) {
             canvas.drawPath(borderPath, borderPaint)
         }
+    }
+
+    companion object {
+        private const val DEFAULT_BRAND_RED = 0xFFE31B1B.toInt()
     }
 }

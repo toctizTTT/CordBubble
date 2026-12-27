@@ -4,7 +4,8 @@
     <color name="bg_surface">#141414</color>
     <color name="border_subtle">#262626</color>
     <color name="accent_primary">#FFFFFF</color>
-    <color name="swiss_red">#E53935</color>
+    <color name="brand_red">#E31B1B</color>
+    <color name="swiss_red">#E31B1B</color>
 
     <color name="bg_screen">#0A0A0A</color>
     <color name="bg_card">#141414</color>

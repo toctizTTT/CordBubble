@@ -147,6 +147,9 @@
         if (isFrozen) {
             docEl.classList.add(FROZEN_CLASS);
             stopHeartbeat();
+            if (window.__CordBubbleCore && typeof window.__CordBubbleCore.setFrozen === "function") {
+                try { window.__CordBubbleCore.setFrozen(true); } catch (_e) {}
+            }
             var mediaEls = document.querySelectorAll("video, audio");
             for (var i = 0; i < mediaEls.length; i++) {
                 try {
@@ -167,6 +170,9 @@
                 } catch (_e) {}
             }
             flushRafQueue();
+            if (window.__CordBubbleCore && typeof window.__CordBubbleCore.setFrozen === "function") {
+                try { window.__CordBubbleCore.setFrozen(false); } catch (_e) {}
+            }
             startHeartbeat();
             parseAndSendUnread();
         }
@@ -381,11 +387,33 @@
     window.__cordBubbleSetHidden = setFrozenState;
 
     window.__cordBubbleSetCompactCss = function (enabled, cssText) {
-        upsertStyleTag(COMPACT_STYLE_ID, !!enabled, typeof cssText === "string" ? cssText : "");
+        var text = typeof cssText === "string" ? cssText : "";
+        if (window.__CordBubbleCore && window.__CordBubbleCore.styles) {
+            window.__CordBubbleCore.styles.setLayer("compact", !!enabled, text);
+            return;
+        }
+        upsertStyleTag(COMPACT_STYLE_ID, !!enabled, text);
     };
 
     window.__cordBubbleSetDynamicUiCss = function (enabled, cssText) {
-        upsertStyleTag(DYNAMIC_UI_STYLE_ID, !!enabled, typeof cssText === "string" ? cssText : "");
+        var text = typeof cssText === "string" ? cssText : "";
+        if (window.__CordBubbleCore && window.__CordBubbleCore.styles) {
+            window.__CordBubbleCore.styles.setLayer("dynamic-ui", !!enabled, text);
+            return;
+        }
+        upsertStyleTag(DYNAMIC_UI_STYLE_ID, !!enabled, text);
+    };
+
+    window.__cordBubbleApplyBootConfig = function (cfg) {
+        if (!cfg || typeof cfg !== "object") return false;
+        window.__CORDBUBBLE_BOOT_CONFIG__ = cfg;
+        if (window.__CordBubbleCore && typeof window.__CordBubbleCore.applyConfig === "function") {
+            try {
+                window.__CordBubbleCore.applyConfig(cfg);
+                return true;
+            } catch (_e) {}
+        }
+        return false;
     };
 
     window.__cordBubbleTriggerNotif = function (notifId) {

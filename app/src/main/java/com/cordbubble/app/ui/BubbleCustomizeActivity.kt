@@ -12,7 +12,9 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONObject
 import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
 import com.cordbubble.app.compat.InsetUtils
@@ -181,7 +183,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             }
         }
         bindSwatch(binding.swatchSlate, "#FFFFFF", "#FFFFFF", "#141414")
-        bindSwatch(binding.swatchRose, "#E53935", "#E53935", "#0A0A0A")
+        bindSwatch(binding.swatchRose, "#E31B1B", "#E31B1B", "#E31B1B")
         bindSwatch(binding.swatchDiscord, "#5865F2", "#5865F2", "#5865F2")
         bindSwatch(binding.swatchZalo, "#0068FF", "#0068FF", "#0068FF")
         bindSwatch(binding.swatchEmerald, "#10B981", "#10B981", "#0A0A0A")
@@ -336,6 +338,67 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.switchSyncInputAccent.setOnCheckedChangeListener { _, checked ->
             if (!isBindingControls) updateUiConfig { it.copy(syncInputAccent = checked) }
         }
+        binding.switchPatcherEnabled.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(patcherEnabled = checked) }
+        }
+        binding.switchTelemetryBlock.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(telemetryBlockEnabled = checked) }
+        }
+        binding.switchQuickScrollPlugin.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(quickScrollPluginEnabled = checked) }
+        }
+        binding.btnViewDiagnostics.setOnClickListener {
+            showCoreDiagnosticsDialog()
+        }
+    }
+
+    private fun showCoreDiagnosticsDialog() {
+        if (!CordBubbleApp.instance.isOverlayServiceRunning) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.diag_dialog_title)
+                .setMessage(R.string.diag_not_running)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        CordBubbleApp.instance.requestCoreDiagnostics { rawJson ->
+            if (isFinishing || isDestroyed) return@requestCoreDiagnostics
+            val text = try {
+                if (rawJson.isBlank()) {
+                    getString(R.string.diag_not_running)
+                } else {
+                    val obj = JSONObject(rawJson)
+                    val active = obj.optJSONArray("activePlugins")?.let { arr ->
+                        (0 until arr.length()).joinToString(", ") { arr.optString(it) }
+                    }.orEmpty().ifBlank { "Không có" }
+                    val autoOff = obj.optJSONArray("autoDisabledPlugins")?.let { arr ->
+                        (0 until arr.length()).joinToString(", ") { arr.optString(it) }
+                    }.orEmpty().ifBlank { "Không có" }
+                    val slots = obj.optJSONArray("mountedSlots")?.let { arr ->
+                        (0 until arr.length()).joinToString(", ") { arr.optString(it) }
+                    }.orEmpty().ifBlank { "Không có" }
+                    buildString {
+                        appendLine("Phiên bản cấu trúc: v${obj.optInt("schemaVersion", DiscordUiConfig.SCHEMA_VERSION)}")
+                        appendLine("Chế độ an toàn: ${if (obj.optBoolean("safeMode")) "Đang bật" else "Tắt"}")
+                        appendLine("Chế độ lõi: ${obj.optString("cspMode", "export-wrapper")}")
+                        appendLine("Số chunk đã móc: ${obj.optInt("hookedChunks", 0)}")
+                        appendLine("Số mô-đun ghi nhận: ${obj.optInt("seenModules", 0)}")
+                        appendLine("Đã chặn đo lường (máy / trang): ${obj.optInt("nativeTelemetryBlocked", 0)} / ${obj.optInt("telemetryBlocked", 0)}")
+                        appendLine("Tiện ích đang bật: $active")
+                        appendLine("Tiện ích tự ngắt lỗi: $autoOff")
+                        appendLine("Vị trí giao diện gắn thêm: $slots")
+                        append("Tổng lỗi ghi nhận: ${obj.optInt("errorCount", 0)}")
+                    }
+                }
+            } catch (_: Exception) {
+                rawJson
+            }
+            AlertDialog.Builder(this)
+                .setTitle(R.string.diag_dialog_title)
+                .setMessage(text)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
     }
 
     private fun updateConfig(debounce: Boolean = false, transform: (BubbleStyleConfig) -> BubbleStyleConfig) {
@@ -426,6 +489,9 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.switchCompactMedia.isChecked = u.compactMediaEmbeds
         binding.switchGamingLiteCss.isChecked = u.gamingLiteCss
         binding.switchSyncInputAccent.isChecked = u.syncInputAccent
+        binding.switchPatcherEnabled.isChecked = u.patcherEnabled
+        binding.switchTelemetryBlock.isChecked = u.telemetryBlockEnabled
+        binding.switchQuickScrollPlugin.isChecked = u.quickScrollPluginEnabled
 
         isBindingControls = false
         updateLabels()

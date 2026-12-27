@@ -14,6 +14,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
@@ -26,6 +27,8 @@ import com.cordbubble.app.core.prefs.PinnedChannelStore
 import com.cordbubble.app.ui.ExternalLinkProxyActivity
 import com.cordbubble.app.ui.FilePickerProxyActivity
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 class DiscordWebEngine(
     rawContext: Context,
@@ -50,8 +53,12 @@ class DiscordWebEngine(
 
     private val themedContext = ContextThemeWrapper(rawContext.applicationContext, R.style.Theme_CordBubble)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val miniPatcherJs: String by lazy { loadAssetText("mini_patcher.js") }
     private val bridgeJs: String by lazy { loadAssetText("bridge_init.js") }
     private val compactCss: String by lazy { loadAssetText("compact_zalo.css") }
+    private val nativeTelemetryBlockedCount = AtomicInteger(0)
+    @Volatile
+    private var lastCoreDiagJson: String? = null
 
     var webView: WebView = createWebView()
         private set
@@ -91,6 +98,27 @@ class DiscordWebEngine(
         installSecureBridge(wv)
 
         wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val uri = request?.url ?: return null
+                if (!AppPrefs.isSafeModeEnabled && AppPrefs.discordUiConfig.telemetryBlockEnabled) {
+                    if (isBlockedTelemetryRequest(uri)) {
+                        nativeTelemetryBlockedCount.incrementAndGet()
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            204,
+                            "No Content",
+                            mapOf("Cache-Control" to "no-store"),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                }
+                return null
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url ?: return false
                 val scheme = uri.scheme.orEmpty().lowercase()
@@ -124,6 +152,7 @@ class DiscordWebEngine(
                 listener.onPageLoading(false)
                 if (url != null && isDiscordOrigin(url)) {
                     injectBridgeFallback(view)
+                    applyCoreBootConfigNow()
                     applyCompactCssNow()
                     applyDynamicUiCssNow()
                     applyHiddenStateToPage(isHidden)
@@ -177,18 +206,45 @@ class DiscordWebEngine(
             }
         }
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && bridgeJs.isNotBlank()) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+            (miniPatcherJs.isNotBlank() || bridgeJs.isNotBlank())
+        ) {
             try {
-                WebViewCompat.addDocumentStartJavaScript(wv, bridgeJs, ALLOWED_ORIGINS)
+                // Hydrate boot config & Mini Webpack/Rspack Patcher BEFORE Discord JS executes
+                val combined = buildDocumentStartScript()
+                WebViewCompat.addDocumentStartJavaScript(wv, combined, ALLOWED_ORIGINS)
             } catch (_: Exception) {
                 // Fallback injects in onPageStarted/onPageFinished
             }
         }
     }
 
+    private fun buildBootHydrationJs(): String {
+        val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
+            safeMode = AppPrefs.isSafeModeEnabled,
+            accentColorInt = AppPrefs.styleConfig.borderColorStart
+        )
+        return "window.__CORDBUBBLE_BOOT_CONFIG__ = $bootJson;"
+    }
+
+    private fun buildDocumentStartScript(): String {
+        return buildString(miniPatcherJs.length + bridgeJs.length + 1024) {
+            append(buildBootHydrationJs())
+            append('\n')
+            if (miniPatcherJs.isNotBlank()) {
+                append(miniPatcherJs)
+                append('\n')
+            }
+            if (bridgeJs.isNotBlank()) {
+                append(bridgeJs)
+            }
+        }
+    }
+
     private fun injectBridgeFallback(wv: WebView) {
-        if (bridgeJs.isBlank()) return
-        wv.evaluateJavascript(bridgeJs, null)
+        val combined = buildDocumentStartScript()
+        if (combined.isBlank()) return
+        wv.evaluateJavascript(combined, null)
     }
 
     private fun handleBridgeMessage(rawJson: String) {
@@ -239,9 +295,22 @@ class DiscordWebEngine(
                         )
                     }
                     "bridge_ready" -> {
+                        applyCoreBootConfigNow()
                         applyCompactCssNow()
                         applyDynamicUiCssNow()
                         applyHiddenStateToPage(isHidden)
+                    }
+                    "core_diag" -> {
+                        val diagObj = obj.optJSONObject("diagnostics")
+                        if (diagObj != null) {
+                            diagObj.put("nativeTelemetryBlocked", nativeTelemetryBlockedCount.get())
+                            lastCoreDiagJson = diagObj.toString()
+                        }
+                        if (obj.optString("reason") == "auto_error_threshold") {
+                            AppPrefs.isSafeModeEnabled = true
+                            applyCompactCssNow()
+                            applyDynamicUiCssNow()
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -362,6 +431,56 @@ class DiscordWebEngine(
                 null
             }
             callback(info)
+        }
+    }
+
+    fun applyCoreBootConfigNow() {
+        val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
+            safeMode = AppPrefs.isSafeModeEnabled,
+            accentColorInt = AppPrefs.styleConfig.borderColorStart
+        )
+        webView.evaluateJavascript(
+            "window.__cordBubbleApplyBootConfig && window.__cordBubbleApplyBootConfig($bootJson);",
+            null
+        )
+    }
+
+    fun queryCoreDiagnostics(callback: (String) -> Unit) {
+        if (isHibernated) {
+            callback(
+                JSONObject().apply {
+                    put("schemaVersion", com.cordbubble.app.config.DiscordUiConfig.SCHEMA_VERSION)
+                    put("safeMode", AppPrefs.isSafeModeEnabled)
+                    put("patcherEnabled", AppPrefs.discordUiConfig.patcherEnabled)
+                    put("nativeTelemetryBlocked", nativeTelemetryBlockedCount.get())
+                    put("state", "hibernated")
+                    lastCoreDiagJson?.let { put("lastSnapshot", it) }
+                }.toString()
+            )
+            return
+        }
+        webView.evaluateJavascript(
+            "window.__CordBubbleCore && window.__CordBubbleCore.getDiagnosticsJson ? window.__CordBubbleCore.getDiagnosticsJson() : null;"
+        ) { rawResult ->
+            val merged = try {
+                val base = if (!rawResult.isNullOrBlank() && rawResult != "null") {
+                    val unquoted = JSONObject("{\"v\":$rawResult}").optString("v")
+                    JSONObject(unquoted)
+                } else {
+                    JSONObject().apply {
+                        put("schemaVersion", com.cordbubble.app.config.DiscordUiConfig.SCHEMA_VERSION)
+                        put("safeMode", AppPrefs.isSafeModeEnabled)
+                        put("patcherEnabled", AppPrefs.discordUiConfig.patcherEnabled)
+                        put("cspMode", "not-loaded")
+                    }
+                }
+                base.put("nativeTelemetryBlocked", nativeTelemetryBlockedCount.get())
+                lastCoreDiagJson = base.toString()
+                base.toString()
+            } catch (_: Exception) {
+                lastCoreDiagJson ?: "{}"
+            }
+            callback(merged)
         }
     }
 
@@ -497,6 +616,21 @@ class DiscordWebEngine(
             val host = uri.host.orEmpty().lowercase()
             return uri.scheme.equals("https", ignoreCase = true) &&
                 (host == "discord.com" || host.endsWith(".discord.com"))
+        }
+
+        private fun isBlockedTelemetryRequest(uri: Uri): Boolean {
+            val host = uri.host.orEmpty().lowercase()
+            val path = uri.path.orEmpty().lowercase()
+            if (host == "sentry.io" || host.endsWith(".sentry.io")) return true
+            if (host == "discord.com" || host.endsWith(".discord.com") ||
+                host == "discordapp.com" || host.endsWith(".discordapp.com")
+            ) {
+                return path.startsWith("/api/v9/science") ||
+                    path.startsWith("/api/v10/science") ||
+                    path.startsWith("/api/v9/track") ||
+                    path.startsWith("/api/v10/track")
+            }
+            return false
         }
 
         private fun isAllowedInWebViewHost(host: String): Boolean {

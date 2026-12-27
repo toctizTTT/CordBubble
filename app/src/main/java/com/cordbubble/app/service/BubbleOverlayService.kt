@@ -165,6 +165,16 @@ class BubbleOverlayService : Service(),
         CordBubbleApp.instance.isOverlayServiceRunning = true
         CordBubbleApp.instance.registerStyleListener(this)
         CordBubbleApp.instance.activeFilePickerListener = this
+        CordBubbleApp.instance.activeDiagnosticsProvider = { cb ->
+            mainHandler.post {
+                val engine = webEngine
+                if (engine != null && !isDestroyed) {
+                    engine.queryCoreDiagnostics(cb)
+                } else {
+                    cb("")
+                }
+            }
+        }
 
         val defaultPinned = PinnedChannelStore.getDefaultChannel()
         if (defaultPinned != null) {
@@ -1070,6 +1080,7 @@ class BubbleOverlayService : Service(),
 
         renderChannelTabs()
         updatePanelGeometry()
+        webEngine?.applyCoreBootConfigNow()
         webEngine?.applyCompactCssNow()
         webEngine?.applyDynamicUiCssNow()
     }
@@ -1551,6 +1562,7 @@ class BubbleOverlayService : Service(),
         if (CordBubbleApp.instance.activeFilePickerListener === this) {
             CordBubbleApp.instance.activeFilePickerListener = null
         }
+        CordBubbleApp.instance.activeDiagnosticsProvider = null
         if (isAwaitingFilePicker) {
             FilePickerProxyActivity.cancelPendingCallback()
             isAwaitingFilePicker = false
