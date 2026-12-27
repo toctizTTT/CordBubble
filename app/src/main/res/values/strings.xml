@@ -146,7 +146,9 @@
     <string name="label_safe_mode">Dùng giao diện Discord gốc (bật khi bị lỗi)</string>
     <string name="desc_safe_mode">Tắt toàn bộ phần căn chỉnh giao diện nếu Discord đổi bố cục mới.</string>
     <string name="label_dnd_badge">Vẫn đếm tin chưa đọc khi bật Không làm phiền</string>
-    <string name="desc_dnd_badge">Giúp quả bóng luôn báo chấm đỏ ngay cả khi bạn tắt chuông Discord.</string>
+    <string name="desc_dnd_badge">Chỉ đếm cho tin nhắn riêng (DM) và các kênh đã ghim.</string>
+    <string name="label_notify_only_dm_pinned">Chỉ thông báo tin nhắn riêng (DM) và kênh đã ghim</string>
+    <string name="desc_notify_only_dm_pinned">Bỏ qua mọi tin nhắn từ các máy chủ khác để tránh làm phiền và ẩn số 99+ ảo.</string>
 
     <!-- Message Preview Flyout -->
     <string name="settings_preview_section">BONG BÓNG &amp; XEM TRƯỚC TIN MỚI</string>

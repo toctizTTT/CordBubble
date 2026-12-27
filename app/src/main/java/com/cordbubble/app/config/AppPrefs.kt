@@ -21,6 +21,7 @@ object AppPrefs {
     private const val KEY_COMPACT_CSS = "compact_css_enabled"
     private const val KEY_SAFE_MODE = "safe_mode_enabled"
     private const val KEY_DND_BADGE = "dnd_title_badge_enabled"
+    private const val KEY_NOTIFY_ONLY_DM_PINNED = "notify_only_dm_and_pinned"
     private const val KEY_LAST_PATH = "last_discord_path"
     private const val KEY_MSG_PREVIEW_ENABLED = "msg_preview_enabled"
     private const val KEY_MSG_PREVIEW_DURATION = "msg_preview_duration_ms"
@@ -122,6 +123,12 @@ object AppPrefs {
         get() = prefs.getBoolean(KEY_DND_BADGE, true)
         set(value) {
             prefs.edit().putBoolean(KEY_DND_BADGE, value).apply()
+        }
+
+    var notifyOnlyDmAndPinned: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFY_ONLY_DM_PINNED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_NOTIFY_ONLY_DM_PINNED, value).apply()
         }
 
     var lastDiscordPath: String

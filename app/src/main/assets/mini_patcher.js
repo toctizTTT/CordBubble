@@ -81,6 +81,9 @@
         safeMode: false,
         patcherEnabled: true,
         isLandscape: false,
+        notifyOnlyDmAndPinned: true,
+        pinnedChannelIds: [],
+        pinnedChannelNames: [],
         enabledPlugins: DEFAULT_ENABLED,
         pluginSettings: {},
         tokens: { bg: "#313338", input: "#383A40", accent: "#E31B1B", textScale: 95, density: "balanced", radius: "8px" },
@@ -94,6 +97,9 @@
             safeMode: typeof inc.safeMode === "boolean" ? inc.safeMode : !!base.safeMode,
             patcherEnabled: typeof inc.patcherEnabled === "boolean" ? inc.patcherEnabled : !!base.patcherEnabled,
             isLandscape: typeof inc.isLandscape === "boolean" ? inc.isLandscape : !!base.isLandscape,
+            notifyOnlyDmAndPinned: typeof inc.notifyOnlyDmAndPinned === "boolean" ? inc.notifyOnlyDmAndPinned : (base.notifyOnlyDmAndPinned !== false),
+            pinnedChannelIds: Array.isArray(inc.pinnedChannelIds) ? inc.pinnedChannelIds.map(String) : (Array.isArray(base.pinnedChannelIds) ? base.pinnedChannelIds.slice() : []),
+            pinnedChannelNames: Array.isArray(inc.pinnedChannelNames) ? inc.pinnedChannelNames.map(String) : (Array.isArray(base.pinnedChannelNames) ? base.pinnedChannelNames.slice() : []),
             enabledPlugins: {},
             pluginSettings: {},
             tokens: {},
@@ -118,7 +124,82 @@
         return out;
     }
 
-    // ---- Central Selector Registry (+ OTA Rules merge) ----
+    var pinnedIdSet = Object.create(null);
+    function rebuildPinnedSet() {
+        pinnedIdSet = Object.create(null);
+        var arr = bootConfig.pinnedChannelIds || [];
+        for (var i = 0; i < arr.length; i++) {
+            if (arr[i]) pinnedIdSet[String(arr[i])] = true;
+        }
+    }
+    rebuildPinnedSet();
+
+    function isAllowedDmOrPinned(channelId, guildId, channelObj, pathStr) {
+        var chType = (channelObj && typeof channelObj.type === "number") ? channelObj.type : -1;
+        var g = guildId ? String(guildId) : "";
+        var p = pathStr ? String(pathStr) : "";
+        var isDm = (!g || g === "@me" || chType === 1 || chType === 3 || p.indexOf("/channels/@me") === 0);
+        var isPinned = !!(channelId && pinnedIdSet[String(channelId)]);
+        return { isDm: isDm, isPinned: isPinned, allowed: (!bootConfig.notifyOnlyDmAndPinned || isDm || isPinned) };
+    }
+
+    // ---- Diagnostics & Fail-Safe Watchdog (INITIALIZED FIRST — fixes errorCount undefined crash!) ----
+    var pluginStats = Object.create(null);
+    var diagnostics = {
+        bootStartedAt: Date.now(),
+        bootFinishedAt: 0,
+        schemaVersion: SCHEMA_VERSION,
+        otaRulesVersion: 1,
+        safeMode: !!bootConfig.safeMode,
+        patcherEnabled: !!bootConfig.patcherEnabled,
+        cspMode: "export-wrapper",
+        bootTimeMs: 0,
+        domNodes: 0,
+        hookedChunks: 0,
+        seenModules: 0,
+        telemetryBlocked: 0,
+        storesFound: [],
+        pluginStatus: {},
+        pluginStats: pluginStats,
+        activePlugins: [],
+        autoDisabledPlugins: [],
+        mountedSlots: [],
+        selectorHealth: {},
+        notificationEvents: 0,
+        lastNotificationAt: 0,
+        lastNotificationSource: "",
+        errorCount: 0,
+        errors: [],
+        recentErrors: []
+    };
+
+    function bridgePost(payload) {
+        try {
+            if (window.CordBubbleBridge && typeof window.CordBubbleBridge.postMessage === "function") {
+                window.CordBubbleBridge.postMessage(JSON.stringify(payload));
+            }
+        } catch (_e) {}
+    }
+
+    function recordError(source, err) {
+        if (!diagnostics) return;
+        var msg = String((err && (err.message || err)) || "unknown").slice(0, 140);
+        diagnostics.errorCount = (diagnostics.errorCount || 0) + 1;
+        var entry = { t: Date.now(), src: String(source || "core"), msg: msg };
+        if (Array.isArray(diagnostics.recentErrors)) {
+            diagnostics.recentErrors.push(entry);
+            if (diagnostics.recentErrors.length > 14) diagnostics.recentErrors.shift();
+        }
+        if (Array.isArray(diagnostics.errors)) {
+            diagnostics.errors.push(entry.src + ": " + msg);
+            if (diagnostics.errors.length > 14) diagnostics.errors.shift();
+        }
+        if (diagnostics.errorCount >= MAX_PLUGIN_ERRORS && bootConfig && !bootConfig.safeMode) {
+            try { enterSafeMode("auto_error_threshold"); } catch (_e) {}
+        }
+    }
+
+    // ---- Central Selector Registry (+ OTA Rules merge, safe AFTER diagnostics exists!) ----
     var SELECTORS = {};
     var blockedTelemetryPaths = ["/api/v9/science", "/api/v10/science", "/api/v9/track", "/api/v10/track"];
     var blockedTelemetryHosts = ["sentry.io"];
@@ -156,32 +237,6 @@
         }
     }
     if (bootConfig.otaRules) applyRemoteRules(bootConfig.otaRules);
-
-    // ---- Diagnostics & Fail-Safe Watchdog ----
-    var diagnostics = {
-        schemaVersion: SCHEMA_VERSION,
-        otaRulesVersion: otaRulesVersion,
-        safeMode: !!bootConfig.safeMode,
-        patcherEnabled: !!bootConfig.patcherEnabled,
-        cspMode: "export-wrapper",
-        bootTimeMs: 0,
-        domNodes: 0,
-        hookedChunks: 0,
-        seenModules: 0,
-        telemetryBlocked: 0,
-        storesFound: [],
-        pluginStatus: {},
-        pluginStats: {},
-        activePlugins: [],
-        autoDisabledPlugins: [],
-        mountedSlots: [],
-        selectorHealth: {},
-        errorCount: 0,
-        recentErrors: []
-    };
-
-    var pluginStats = Object.create(null);
-    diagnostics.pluginStats = pluginStats;
 
     function setPluginStat(id, status, hits, detail) {
         if (!id) return;
@@ -236,27 +291,6 @@
         if (fetchInterceptorCount === 0 && unifiedOrigFetch) {
             window.fetch = unifiedOrigFetch;
             unifiedOrigFetch = null;
-        }
-    }
-
-    function bridgePost(payload) {
-        try {
-            if (window.CordBubbleBridge && typeof window.CordBubbleBridge.postMessage === "function") {
-                window.CordBubbleBridge.postMessage(JSON.stringify(payload));
-            }
-        } catch (_e) {}
-    }
-
-    function recordError(source, err) {
-        diagnostics.errorCount += 1;
-        diagnostics.recentErrors.push({
-            t: Date.now(),
-            src: String(source || "core"),
-            msg: String((err && (err.message || err)) || "unknown").slice(0, 140)
-        });
-        if (diagnostics.recentErrors.length > 14) diagnostics.recentErrors.shift();
-        if (diagnostics.errorCount >= MAX_PLUGIN_ERRORS && !bootConfig.safeMode) {
-            enterSafeMode("auto_error_threshold");
         }
     }
 
@@ -454,6 +488,7 @@
         "ReadStateStore": ["getUnreadCount", "getMentionCount"],
         "PresenceStore": ["getStatus", "getClientStatus"],
         "PrivateChannelSortStore": ["getPrivateChannelIds"],
+        "UserGuildSettingsStore": ["isChannelMuted"],
         "FluxDispatcher": ["dispatch", "subscribe", "unsubscribe"],
         "NavigationRouter": ["transitionTo", "back"]
     };
@@ -548,9 +583,12 @@
             try {
                 if (typeof exp.getName === "function" && exp.getName() === storeName) return true;
             } catch (_e) {}
-            if (storeName === "FluxDispatcher" && exp.dispatch && exp.subscribe && (exp._actionHandlers || exp._subscriptions)) {
+            if (storeName === "FluxDispatcher" && exp.dispatch && exp.subscribe && (exp._actionHandlers || exp._subscriptions || exp.unsubscribe)) {
                 return true;
             }
+            if (storeName === "UserStore" && typeof exp.getCurrentUser === "function") return true;
+            if (storeName === "ChannelStore" && typeof exp.getChannel === "function") return true;
+            if (storeName === "ReadStateStore" && (typeof exp.getUnreadCount === "function" || typeof exp.getMentionCount === "function")) return true;
             if (sig && hasProps(exp, sig)) return true;
             return false;
         });
@@ -896,6 +934,7 @@
     function applyConfig(nextRaw) {
         if (!nextRaw || typeof nextRaw !== "object") return;
         bootConfig = mergeBootConfig(bootConfig, nextRaw);
+        rebuildPinnedSet();
         diagnostics.safeMode = !!bootConfig.safeMode;
         diagnostics.patcherEnabled = !!bootConfig.patcherEnabled;
         if (bootConfig.otaRules) applyRemoteRules(bootConfig.otaRules);
@@ -1383,66 +1422,131 @@
         }
     });
 
-    // 12. RealtimeDispatcherBridge (default ON)
+    // 12. RealtimeDispatcherBridge (STRICT DM & Pinned Channel Filter — Layer 1!)
     var fluxSubscribed = false;
     var activeDispatcherRef = null;
     var onFluxMsg = null;
     var onFluxAck = null;
+    var fluxRetryTimers = [];
 
     registerPlugin({
         id: "RealtimeDispatcherBridge",
         name: "Đồng bộ tin mới trực tiếp",
-        description: "Nghe FluxDispatcher (MESSAGE_CREATE, MESSAGE_ACK) + ReadStateStore.",
+        description: "Nghe FluxDispatcher chỉ lọc DM và Kênh đã ghim (không báo server ngoài).",
         category: "system",
         defaultEnabled: true,
         onMount: function (ctx) {
             var eventsSeen = 0;
+            var retryDelays = [1000, 2000, 3000, 5000, 8000, 12000];
+            var attemptIdx = 0;
+
+            function recomputeDmPinnedBadge(readStore, channelStore, privStore) {
+                try {
+                    if (!readStore) return;
+                    var seenIds = Object.create(null);
+                    var total = 0;
+                    var dmIds = (privStore && privStore.getPrivateChannelIds) ? (privStore.getPrivateChannelIds() || []) : [];
+                    var i;
+                    for (i = 0; i < dmIds.length; i++) {
+                        var did = String(dmIds[i]);
+                        if (seenIds[did]) continue;
+                        seenIds[did] = true;
+                        var m1 = readStore.getMentionCount ? Number(readStore.getMentionCount(did) || 0) : 0;
+                        var u1 = readStore.getUnreadCount ? Number(readStore.getUnreadCount(did) || 0) : 0;
+                        total += (m1 > 0 ? m1 : (u1 > 0 ? u1 : 0));
+                    }
+                    var pinned = bootConfig.pinnedChannelIds || [];
+                    for (i = 0; i < pinned.length; i++) {
+                        var pid = String(pinned[i]);
+                        if (!pid || seenIds[pid]) continue;
+                        seenIds[pid] = true;
+                        var m2 = readStore.getMentionCount ? Number(readStore.getMentionCount(pid) || 0) : 0;
+                        var u2 = readStore.getUnreadCount ? Number(readStore.getUnreadCount(pid) || 0) : 0;
+                        total += (m2 > 0 ? m2 : (u2 > 0 ? u2 : 0));
+                    }
+                    ctx.postToNative({
+                        type: "flux_unread",
+                        count: total,
+                        hasDot: total > 0
+                    });
+                } catch (_e) {}
+            }
+
             var attach = function () {
                 if (fluxSubscribed) return;
                 var dispatcher = ctx.findStore("FluxDispatcher");
                 var userStore = ctx.findStore("UserStore");
                 var channelStore = ctx.findStore("ChannelStore");
                 var readStore = ctx.findStore("ReadStateStore");
+                var privStore = ctx.findStore("PrivateChannelSortStore");
+                var settingsStore = ctx.findStore("UserGuildSettingsStore");
                 if (!dispatcher || typeof dispatcher.subscribe !== "function") {
-                    ctx.setStat("WAITING", 0, "Chưa tìm thấy FluxDispatcher (đang dùng theo dõi <title>)");
+                    ctx.setStat("WAITING", 0, "Đang tìm FluxDispatcher (dùng dự phòng DM/ghim)");
+                    if (attemptIdx < retryDelays.length) {
+                        var tid = setTimeout(attach, retryDelays[attemptIdx++]);
+                        fluxRetryTimers.push(tid);
+                    }
                     return;
                 }
 
                 onFluxMsg = function (ev) {
                     try {
                         var msg = ev && ev.message;
-                        if (!msg || !msg.channel_id) return;
-                        eventsSeen += 1;
-                        ctx.setStat("ACTIVE", eventsSeen, "Đã nhận " + eventsSeen + " sự kiện tin nhắn");
+                        if (!msg) return;
+                        var chId = String(msg.channel_id || (ev && ev.channelId) || "");
+                        if (!chId) return;
                         var me = (userStore && userStore.getCurrentUser) ? userStore.getCurrentUser() : null;
                         if (me && msg.author && String(msg.author.id) === String(me.id)) return;
-                        var ch = (channelStore && channelStore.getChannel) ? channelStore.getChannel(msg.channel_id) : null;
-                        var guildId = (ch && ch.guild_id) ? String(ch.guild_id) : "@me";
+
+                        var ch = (channelStore && channelStore.getChannel) ? channelStore.getChannel(chId) : null;
+                        var guildId = String((ev && ev.guildId) || msg.guild_id || (ch && ch.guild_id) || "");
+                        var pathStr = "/channels/" + (guildId || "@me") + "/" + chId;
+                        var check = isAllowedDmOrPinned(chId, guildId, ch, pathStr);
+                        // Strict filter: drop ALL non-DM, non-pinned server messages!
+                        if (!check.allowed) return;
+
+                        // Respect muted status if available (pinned channels still notify)
+                        if (!check.isPinned && settingsStore && typeof settingsStore.isChannelMuted === "function") {
+                            try {
+                                if (settingsStore.isChannelMuted(guildId || null, chId)) return;
+                            } catch (_eM) {}
+                        }
+
+                        eventsSeen += 1;
+                        diagnostics.notificationEvents += 1;
+                        diagnostics.lastNotificationAt = Date.now();
+                        diagnostics.lastNotificationSource = "flux";
+                        ctx.setStat("ACTIVE", eventsSeen, "Đã nhận " + eventsSeen + " tin DM/kênh ghim");
+
                         var sender = (msg.author && (msg.author.global_name || msg.author.username)) || (ch && ch.name) || "Discord";
-                        var body = String(msg.content || "").trim() || (msg.attachments && msg.attachments.length ? "[Ảnh/Tệp đính kèm]" : "Tin nhắn mới");
-                        var unread = (readStore && readStore.getUnreadCount) ? Number(readStore.getUnreadCount(msg.channel_id) || 0) : 0;
+                        var hasAttach = (msg.attachments && msg.attachments.length > 0) || (msg.stickers && msg.stickers.length > 0) || (msg.embeds && msg.embeds.length > 0);
+                        var body = String(msg.content || "").trim() || (hasAttach ? "[Ảnh / Tệp đính kèm]" : "Tin nhắn mới");
                         var mentioned = !!(me && Array.isArray(msg.mentions) && msg.mentions.some(function (u) { return String(u.id) === String(me.id); }));
                         var curPathMatch = String(location.pathname || "").match(/^\/channels\/(?:@me|\d+)\/(\d+)/);
-                        var viewingThisChannel = !!(curPathMatch && curPathMatch[1] === String(msg.channel_id));
+                        var viewingThisChannel = !!(curPathMatch && curPathMatch[1] === chId);
                         var avatarUrl = (msg.author && msg.author.id && msg.author.avatar)
                             ? ("https://cdn.discordapp.com/avatars/" + msg.author.id + "/" + msg.author.avatar + ".png?size=64")
                             : "";
+
                         if (isBubbleCollapsed || !viewingThisChannel) {
                             if (window.__cbNoteRealMsgNotif) window.__cbNoteRealMsgNotif();
                             ctx.postToNative({
                                 type: "incoming_message_notification",
                                 source: "flux",
-                                channelId: String(msg.channel_id),
-                                guildId: guildId,
+                                channelId: chId,
+                                guildId: guildId || "@me",
+                                channelName: (ch && ch.name) ? String(ch.name) : "",
                                 messageId: String(msg.id || ""),
                                 authorName: sender,
                                 avatarUrl: avatarUrl,
                                 content: body.slice(0, 180),
-                                path: "/channels/" + guildId + "/" + String(msg.channel_id),
-                                unread: unread,
+                                path: pathStr,
+                                isDm: check.isDm,
+                                isPinned: check.isPinned,
                                 isMention: mentioned
                             });
                         }
+                        recomputeDmPinnedBadge(readStore, channelStore, privStore);
                         if (mentioned && bootConfig.enabledPlugins["HapticBridge"]) {
                             ctx.postToNative({ type: "haptic", kind: "mention" });
                         }
@@ -1451,17 +1555,7 @@
 
                 onFluxAck = function (ev) {
                     try {
-                        var chId = ev && ev.channelId;
-                        var totalUnread = 0;
-                        if (readStore && typeof readStore.getTotalMentionCount === "function") {
-                            totalUnread = Number(readStore.getTotalMentionCount() || 0);
-                        }
-                        ctx.postToNative({
-                            type: "flux_unread",
-                            channelId: chId ? String(chId) : "",
-                            count: totalUnread,
-                            hasDot: totalUnread > 0
-                        });
+                        recomputeDmPinnedBadge(readStore, channelStore, privStore);
                     } catch (_e) {}
                 };
 
@@ -1469,15 +1563,14 @@
                 dispatcher.subscribe("MESSAGE_ACK", onFluxAck);
                 activeDispatcherRef = dispatcher;
                 fluxSubscribed = true;
-                ctx.setStat("ACTIVE", eventsSeen, "Đã gắn FluxDispatcher thành công");
+                ctx.setStat("ACTIVE", eventsSeen, "Đã gắn FluxDispatcher (lọc DM & kênh ghim)");
+                recomputeDmPinnedBadge(readStore, channelStore, privStore);
             };
             attach();
-            if (!fluxSubscribed) {
-                setTimeout(attach, 4000);
-                setTimeout(attach, 10000);
-            }
         },
         onUnmount: function () {
+            for (var ti = 0; ti < fluxRetryTimers.length; ti++) clearTimeout(fluxRetryTimers[ti]);
+            fluxRetryTimers = [];
             if (fluxSubscribed && activeDispatcherRef) {
                 try {
                     if (onFluxMsg) activeDispatcherRef.unsubscribe("MESSAGE_CREATE", onFluxMsg);

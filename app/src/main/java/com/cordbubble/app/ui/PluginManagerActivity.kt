@@ -145,10 +145,11 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
             }, 900L)
         }
         binding.btnReloadDiscordNow.setOnClickListener {
+            liveBootErrors = ""
             com.cordbubble.app.service.BubbleOverlayService.reloadWeb(this)
             binding.root.postDelayed({
                 if (!isFinishing && !isDestroyed) refreshLiveStatsFromWebView(showAfter = false)
-            }, 1500L)
+            }, 1800L)
         }
 
         binding.etPluginSearch.addTextChangedListener(object : TextWatcher {

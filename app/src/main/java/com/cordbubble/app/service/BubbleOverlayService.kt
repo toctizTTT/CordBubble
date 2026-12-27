@@ -1118,6 +1118,7 @@ class BubbleOverlayService : Service(),
             val nowPinned = PinnedChannelStore.togglePin(url, title, info?.iconUrl)
             updateHeaderIconsState()
             renderChannelTabs()
+            webEngine?.applyCoreBootConfigNow()
             Toast.makeText(
                 themedContext,
                 if (nowPinned) getString(R.string.msg_channel_pinned, title)
@@ -1997,8 +1998,31 @@ class BubbleOverlayService : Service(),
         authorName: String,
         content: String,
         path: String,
-        isMention: Boolean
+        isMention: Boolean,
+        channelId: String,
+        guildId: String,
+        isDm: Boolean,
+        isPinned: Boolean
     ) {
+        // Hard Layer-2 Kotlin filter: drop all non-DM, non-pinned server messages when enabled!
+        if (AppPrefs.notifyOnlyDmAndPinned && source != "test") {
+            val allowed = PinnedChannelStore.isDmOrPinned(
+                channelId = channelId.ifBlank {
+                    Regex("^/channels/(?:@me|\\d+)/(\\d+)").find(path)?.groupValues?.getOrNull(1)
+                },
+                guildId = guildId.ifBlank {
+                    when {
+                        path.startsWith("/channels/@me") -> "@me"
+                        path.startsWith("/channels/") -> path.removePrefix("/channels/").substringBefore("/")
+                        else -> if (isDm) "@me" else "server"
+                    }
+                },
+                path = path,
+                isDmFlag = isDm || isPinned
+            )
+            if (!allowed) return
+        }
+
         val cleanSender = PinnedChannelStore.cleanTitle(authorName)
         if (!com.cordbubble.app.core.notify.FloatCordNotifier.shouldAccept(messageId, cleanSender, content)) {
             if (notifId.isNotBlank()) activePreviewNotifId = notifId

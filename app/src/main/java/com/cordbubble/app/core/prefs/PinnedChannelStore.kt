@@ -20,6 +20,12 @@ data class PinnedChannel(
             val idx = url.indexOf("/channels")
             return if (idx >= 0) url.substring(idx) else "/channels/@me"
         }
+
+    val channelId: String
+        get() {
+            val m = Regex("^/channels/(?:@me|\\d+)/(\\d+)").find(path)
+            return m?.groupValues?.getOrNull(1).orEmpty()
+        }
 }
 
 object PinnedChannelStore {
@@ -116,6 +122,26 @@ object PinnedChannelStore {
     fun isPinned(urlOrPath: String?): Boolean {
         val normalized = normalizeDiscordChannelUrl(urlOrPath) ?: return false
         return getAll().any { it.url == normalized }
+    }
+
+    fun getPinnedChannelIds(): Set<String> =
+        getAll().mapNotNull { it.channelId.takeIf { id -> id.isNotBlank() } }.toSet()
+
+    fun getPinnedChannelNames(): Set<String> =
+        getAll().map { cleanTitle(it.name) }.filter { it.isNotBlank() }.toSet()
+
+    fun isDmOrPinned(
+        channelId: String?,
+        guildId: String?,
+        path: String?,
+        isDmFlag: Boolean = false
+    ): Boolean {
+        if (isDmFlag) return true
+        if (guildId.isNullOrBlank() || guildId == "@me") return true
+        if (!path.isNullOrBlank() && path.startsWith("/channels/@me")) return true
+        if (!channelId.isNullOrBlank() && channelId in getPinnedChannelIds()) return true
+        if (!path.isNullOrBlank() && isPinned(path)) return true
+        return false
     }
 
     fun getDefaultChannel(): PinnedChannel? = getAll().firstOrNull { it.isDefault }

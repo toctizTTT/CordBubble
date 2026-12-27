@@ -262,8 +262,25 @@
             if (typeof self.onshow === "function") {
                 try { self.onshow(new Event("show")); } catch (_e) {}
             }
-            window.__cbNoteRealMsgNotif();
             var cleanSender = cleanTitleForTab(self.title);
+            var cfg = window.__FLOATCORD_BOOT_CONFIG__ || window.__CORDBUBBLE_BOOT_CONFIG__ || {};
+            if (cfg.notifyOnlyDmAndPinned !== false) {
+                // If Notification title looks like "(#channel, Server Name)" reject unless pinned name matches
+                var rawT = String(self.title || "");
+                var looksLikeServer = /\(#[^,]+,/.test(rawT);
+                if (looksLikeServer) {
+                    var names = Array.isArray(cfg.pinnedChannelNames) ? cfg.pinnedChannelNames : [];
+                    var matchedPin = false;
+                    for (var ni = 0; ni < names.length; ni++) {
+                        if (names[ni] && rawT.toLowerCase().indexOf(String(names[ni]).toLowerCase()) >= 0) {
+                            matchedPin = true;
+                            break;
+                        }
+                    }
+                    if (!matchedPin) return;
+                }
+            }
+            window.__cbNoteRealMsgNotif();
             postToNative({
                 type: "incoming_message_notification",
                 source: "web_notification",
@@ -338,66 +355,102 @@
         return cleaned || "Discord";
     }
 
+    // ZERO document.title (661!) or global server badge notifications!
+    var sidebarBaselineSeeded = false;
+    var sidebarBadgeBaseline = Object.create(null);
+
+    function getFilterConfig() {
+        var cfg = window.__FLOATCORD_BOOT_CONFIG__ || window.__CORDBUBBLE_BOOT_CONFIG__ || {};
+        var pinnedIds = Array.isArray(cfg.pinnedChannelIds) ? cfg.pinnedChannelIds.map(String) : [];
+        return {
+            onlyDmPinned: cfg.notifyOnlyDmAndPinned !== false,
+            pinnedIds: pinnedIds
+        };
+    }
+
+    function isPathDmOrPinned(pathStr) {
+        var p = String(pathStr || "");
+        var fc = getFilterConfig();
+        var m = p.match(/^\/channels\/(@me|\d+)\/(\d+)/);
+        var guildId = m ? m[1] : "";
+        var chId = m ? m[2] : "";
+        var isDm = (p.indexOf("/channels/@me") === 0 || guildId === "@me");
+        var isPinned = !!(chId && fc.pinnedIds.indexOf(chId) >= 0);
+        return { isDm: isDm, isPinned: isPinned, channelId: chId, guildId: guildId, allowed: (!fc.onlyDmPinned || isDm || isPinned) };
+    }
+
+    function scanDmAndPinnedSidebarBadges() {
+        if (!isBubbleCollapsed) return;
+        try {
+            var fc = getFilterConfig();
+            var links = document.querySelectorAll('a[href^="/channels/@me/"]');
+            var pinnedLinks = [];
+            for (var pi = 0; pi < fc.pinnedIds.length; pi++) {
+                var found = document.querySelectorAll('a[href$="/' + fc.pinnedIds[pi] + '"]');
+                for (var fi = 0; fi < found.length; fi++) pinnedLinks.push(found[fi]);
+            }
+            var targets = [];
+            var ti;
+            for (ti = 0; ti < links.length; ti++) targets.push(links[ti]);
+            for (ti = 0; ti < pinnedLinks.length; ti++) targets.push(pinnedLinks[ti]);
+
+            for (var i = 0; i < targets.length; i++) {
+                var a = targets[i];
+                var href = a.getAttribute("href") || "";
+                if (!href) continue;
+                var badgeEl = a.querySelector('[class*="numberBadge_"]');
+                var cnt = badgeEl ? (parseInt((badgeEl.textContent || "").trim(), 10) || 0) : 0;
+                if (!sidebarBaselineSeeded) {
+                    sidebarBadgeBaseline[href] = cnt;
+                    continue;
+                }
+                var prev = Number(sidebarBadgeBaseline[href] || 0);
+                sidebarBadgeBaseline[href] = cnt;
+                if (cnt > prev && (Date.now() - lastRealMsgNotifMs) >= 1200) {
+                    var info = isPathDmOrPinned(href);
+                    if (!info.allowed) continue;
+                    var name = cleanTitleForTab(a.getAttribute("aria-label") || a.textContent || "Discord");
+                    postToNative({
+                        type: "incoming_message_notification",
+                        source: "dom_badge",
+                        channelId: info.channelId,
+                        guildId: info.guildId || "@me",
+                        authorName: name,
+                        content: "Có tin nhắn mới chưa đọc",
+                        path: href,
+                        isDm: info.isDm,
+                        isPinned: info.isPinned
+                    });
+                }
+            }
+            if (!sidebarBaselineSeeded && targets.length > 0) {
+                sidebarBaselineSeeded = true;
+            }
+        } catch (_eB) {}
+    }
+
+    setTimeout(function () {
+        sidebarBaselineSeeded = false;
+        scanDmAndPinnedSidebarBadges();
+        sidebarBaselineSeeded = true;
+    }, 3000);
+
     function parseAndSendUnread() {
-        var t = document.title || "";
-        var matchParen = t.match(/^\((\d+)\)\s*/);
-        var count = 0;
-        var hasDot = false;
-        if (matchParen) {
-            count = parseInt(matchParen[1], 10) || 0;
-            hasDot = count > 0;
-        } else if (/^[\u2022\u25CF\*•]\s*/.test(t) || t.indexOf("•") === 0) {
-            hasDot = true;
+        var fc = getFilterConfig();
+        // NEVER emit global document.title (e.g. "(661) Discord") when DM/pinned-only filter is active!
+        if (!fc.onlyDmPinned) {
+            var t = document.title || "";
+            var matchParen = t.match(/^\((\d+)\)\s*/);
+            var count = matchParen ? (parseInt(matchParen[1], 10) || 0) : 0;
+            var hasDot = count > 0 || /^[\u2022\u25CF\*•]\s*/.test(t);
+            var sig = count + "|" + (hasDot ? "1" : "0");
+            if (sig !== lastUnreadSig) {
+                lastUnreadSig = sig;
+                postToNative({ type: "unread", count: count, hasDot: hasDot, title: t });
+            }
         }
-        var sig = count + "|" + (hasDot ? "1" : "0");
-        if (sig !== lastUnreadSig) {
-            lastUnreadSig = sig;
-            postToNative({
-                type: "unread",
-                count: count,
-                hasDot: hasDot,
-                title: t
-            });
-        }
-        function scheduleTitleBadgeFallback(unreadCnt, deltaText) {
-            if (titleBadgeTimer) clearTimeout(titleBadgeTimer);
-            var scheduledAt = Date.now();
-            titleBadgeTimer = setTimeout(function () {
-                titleBadgeTimer = null;
-                if (!isBubbleCollapsed) return;
-                // Only fire if Layer 1 (web_notification) & Layer 2 (flux) didn't fire in the last 800ms
-                if (lastRealMsgNotifMs >= scheduledAt - 100 && (Date.now() - lastRealMsgNotifMs) < 950) return;
-                postToNative({
-                    type: "incoming_message_notification",
-                    source: "title_badge",
-                    title: "Tin nhắn Discord mới",
-                    authorName: "Tin nhắn Discord mới",
-                    body: deltaText || "Bạn có tin nhắn chưa đọc mới",
-                    content: deltaText || "Bạn có tin nhắn chưa đọc mới",
-                    unreadCount: unreadCnt,
-                    path: "/channels/@me",
-                    isMention: true
-                });
-            }, 800);
-        }
-        if (isBubbleCollapsed && lastUnreadCount >= 0 && count > lastUnreadCount) {
-            scheduleTitleBadgeFallback(count, "Bạn có " + count + " tin nhắn chưa đọc mới");
-        }
-        lastUnreadCount = count;
-        // Also scan DM sidebar number badges when collapsed (covers messages in other DMs/servers!)
         if (isBubbleCollapsed) {
-            try {
-                var badges = document.querySelectorAll('[class*="numberBadge_"]');
-                var badgeSum = 0;
-                for (var bi = 0; bi < badges.length; bi++) {
-                    var n = parseInt((badges[bi].textContent || "").trim(), 10);
-                    if (!isNaN(n) && n > 0) badgeSum += n;
-                }
-                if (lastBadgeTotal >= 0 && badgeSum > lastBadgeTotal) {
-                    scheduleTitleBadgeFallback(badgeSum, "Bạn có tin nhắn chưa đọc mới (" + (badgeSum - lastBadgeTotal) + ")");
-                }
-                lastBadgeTotal = badgeSum;
-            } catch (_eB) {}
+            scanDmAndPinnedSidebarBadges();
         }
     }
 
@@ -471,17 +524,23 @@
                     return;
                 }
             }
+            var pInfo = isPathDmOrPinned(location.pathname || "");
+            if (!pInfo.allowed) return;
             var avatarEl = last.querySelector('img[src*="/avatars/"]');
             var m = msgDomId.match(/chat-messages-(\d+)-(\d+)/);
+            window.__cbNoteRealMsgNotif();
             postToNative({
                 type: "incoming_message_notification",
-                source: "dom_observer",
-                channelId: m ? m[1] : "",
+                source: "dom_chat",
+                channelId: m ? m[1] : pInfo.channelId,
+                guildId: pInfo.guildId || "@me",
                 messageId: m ? m[2] : msgDomId,
                 authorName: authorName || cleanTitleForTab(document.title || "Discord"),
                 avatarUrl: avatarEl ? String(avatarEl.src || "") : "",
                 content: text.slice(0, 180),
-                path: location.pathname || "/channels/@me"
+                path: location.pathname || "/channels/@me",
+                isDm: pInfo.isDm,
+                isPinned: pInfo.isPinned
             });
         } catch (err) {
             recordBootErr("domMsgObserver", err);

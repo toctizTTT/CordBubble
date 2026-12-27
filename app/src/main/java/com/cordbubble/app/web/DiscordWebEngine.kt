@@ -48,7 +48,11 @@ class DiscordWebEngine(
             authorName: String,
             content: String,
             path: String,
-            isMention: Boolean
+            isMention: Boolean,
+            channelId: String = "",
+            guildId: String = "",
+            isDm: Boolean = false,
+            isPinned: Boolean = false
         ) {
             onNotificationReceived(notifId, authorName, content, path)
         }
@@ -407,17 +411,21 @@ class DiscordWebEngine(
                         )
                         val content = obj.optString("content").ifBlank { obj.optString("body", "") }
                         val chId = obj.optString("channelId", "")
-                        val guildId = obj.optString("guildId", "@me").ifBlank { "@me" }
+                        val guildId = obj.optString("guildId", "")
                         val path = obj.optString("path", "").ifBlank {
-                            if (chId.isNotBlank()) "/channels/$guildId/$chId" else ""
+                            if (chId.isNotBlank()) "/channels/${guildId.ifBlank { "@me" }}/$chId" else ""
                         }
                         val msgId = obj.optString("messageId", "")
                         val notifId = obj.optString("id", "")
                         val isMention = obj.optBoolean("isMention", false)
+                        val isDm = obj.optBoolean("isDm", false)
+                        val isPinned = obj.optBoolean("isPinned", false)
                         CordBubbleApp.instance.lastNotifSource = source
                         CordBubbleApp.instance.lastNotifTimeMs = System.currentTimeMillis()
                         if (source == "flux") CordBubbleApp.instance.lastRealtimeMode = "flux"
-                        else if (source == "dom_observer" && CordBubbleApp.instance.lastRealtimeMode != "flux") {
+                        else if ((source == "dom_chat" || source == "dom_observer" || source == "dom_badge") &&
+                            CordBubbleApp.instance.lastRealtimeMode != "flux"
+                        ) {
                             CordBubbleApp.instance.lastRealtimeMode = "dom_observer"
                         }
                         listener.onIncomingMessageNotification(
@@ -427,7 +435,11 @@ class DiscordWebEngine(
                             authorName = author,
                             content = content,
                             path = path,
-                            isMention = isMention
+                            isMention = isMention,
+                            channelId = chId,
+                            guildId = guildId,
+                            isDm = isDm,
+                            isPinned = isPinned
                         )
                     }
                     "notification" -> {
@@ -591,6 +603,8 @@ class DiscordWebEngine(
     }
 
     fun reload() {
+        healAttempts.clear()
+        webView.evaluateJavascript("window.__FLOATCORD_BOOT_ERRORS__ = [];", null)
         webView.settings.userAgentString = WebViewSessionHelper.buildUserAgent(themedContext)
         if (isHibernated) {
             isHibernated = false

@@ -167,6 +167,11 @@ class SettingsActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener 
 
         binding.switchCompactCss.isChecked = AppPrefs.isCompactCssEnabled
         binding.switchSafeMode.isChecked = AppPrefs.isSafeModeEnabled
+        binding.switchNotifyOnlyDmPinned.isChecked = AppPrefs.notifyOnlyDmAndPinned
+        binding.switchNotifyOnlyDmPinned.setOnCheckedChangeListener { _, checked ->
+            AppPrefs.notifyOnlyDmAndPinned = checked
+            CordBubbleApp.instance.notifyStyleChanged()
+        }
         binding.switchDndBadge.isChecked = AppPrefs.isDndTitleBadgeEnabled
 
         binding.switchCompactCss.setOnCheckedChangeListener { _, checked ->

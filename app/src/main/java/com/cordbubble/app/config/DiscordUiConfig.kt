@@ -152,6 +152,9 @@ data class DiscordUiConfig(
             put("safeMode", safeMode)
             put("patcherEnabled", patcherEnabled && !safeMode)
             put("isLandscape", isLandscape)
+            put("notifyOnlyDmAndPinned", AppPrefs.notifyOnlyDmAndPinned)
+            put("pinnedChannelIds", org.json.JSONArray(com.cordbubble.app.core.prefs.PinnedChannelStore.getPinnedChannelIds().toList()))
+            put("pinnedChannelNames", org.json.JSONArray(com.cordbubble.app.core.prefs.PinnedChannelStore.getPinnedChannelNames().toList()))
             put("enabledPlugins", pluginsJson)
             put("pluginSettings", settingsObj)
             put("theme", JSONObject().apply {
