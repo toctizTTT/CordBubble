@@ -214,17 +214,122 @@ data class DiscordUiConfig(
         val textMutedHex = tokens.toHex(tokens.textMuted)
         val sb = StringBuilder(3072)
 
-        // 1. Opaque 100% background across root & chat layers (prevents see-through text)
+        // 1. Always override BOTH legacy and Discord 2025/2026 Visual Refresh CSS variables (Light & Dark!)
+        val enabledPlugins = AppPrefs.getEnabledPluginsMap()
+        val filesDir = AppPrefs.appFilesDir()
+        val rawWallUrl = AppPrefs.getChatWallpaperLocalUrl()
+        val hasWallFile = rawWallUrl != null &&
+            com.cordbubble.app.core.theme.WallpaperEngine.getChatWallpaperFile(filesDir) != null
+        val wallActive = !AppPrefs.isSafeModeEnabled && enabledPlugins["CustomChatWallpaper"] == true && hasWallFile
+        val patternCss = com.cordbubble.app.core.theme.WallpaperEngine.buildChatPatternCss(themeState.wallpaper.pattern, tokens)
+        val hasVisualBackdrop = wallActive || patternCss.isNotBlank()
+
         sb.append(
             """
-            html, body, #app-mount, [class*="app_"], [class*="bg_"],
-            [class*="chat_"], [class*="chatContent_"],
-            [class*="messagesWrapper_"], [class*="scroller_"], [class*="form_"] {
-                background-color: $bgHex !important;
-                color: $textHex !important;
-                overscroll-behavior: contain !important;
+            :root, .theme-dark, .theme-light, .theme-midnight, .theme-darker, .theme-ash {
+                --background-primary: $bgHex !important;
+                --background-secondary: $surfaceHex !important;
+                --background-secondary-alt: $surfaceHex !important;
+                --background-tertiary: $inputHex !important;
+                --background-base-lower: $bgHex !important;
+                --background-base-low: $surfaceHex !important;
+                --background-base-lowest: $bgHex !important;
+                --bg-base-primary: $bgHex !important;
+                --bg-base-secondary: $surfaceHex !important;
+                --bg-base-tertiary: $inputHex !important;
+                --bg-overlay-chat: $bgHex !important;
+                --chat-background-default: $bgHex !important;
+                --channeltextarea-background: $inputHex !important;
+                --text-normal: $textHex !important;
+                --text-muted: $textMutedHex !important;
+                --header-primary: $textHex !important;
+                --header-secondary: $textSecHex !important;
+                --interactive-normal: $textSecHex !important;
+                --interactive-hover: $textHex !important;
+                --interactive-active: $textHex !important;
+                --channel-icon: $textSecHex !important;
+                --channels-default: $textSecHex !important;
+                --fc-canvas: $bgHex !important;
+                --fc-surface: $surfaceHex !important;
+                --fc-surface-elevated: $inputHex !important;
+                --fc-border: $borderHex !important;
+                --fc-text: $textHex !important;
+                --fc-text-secondary: $textSecHex !important;
+                --fc-accent: $accentHex !important;
             }
-            [class*="channelTextArea_"], [class*="scrollableContainer_"] {
+            """.trimIndent()
+        ).append('\n')
+
+        if (hasVisualBackdrop) {
+            val dimAlpha = (themeState.wallpaper.chatDimPercent.coerceIn(0, 85) / 100.0)
+            val scrimRgb = if (tokens.isLight) "255,255,255" else "0,0,0"
+            val scrimStr = String.format(java.util.Locale.US, "rgba(%s,%.2f)", scrimRgb, dimAlpha)
+            // Opaque root canvas holds wallpaper/pattern + scrim (NEVER see-through to Android apps behind!)
+            val backdropDecl = if (wallActive && rawWallUrl != null) {
+                """
+                background-color: $bgHex !important;
+                background-image: linear-gradient($scrimStr, $scrimStr), url("$rawWallUrl") !important;
+                background-size: cover !important;
+                background-position: center center !important;
+                background-repeat: no-repeat !important;
+                background-attachment: fixed !important;
+                """.trimIndent()
+            } else {
+                """
+                background-color: $bgHex !important;
+                $patternCss
+                """.trimIndent()
+            }
+            sb.append(
+                """
+                html, body, #app-mount, [class*="app_"], [class*="bg_"], [class*="chat_"] {
+                    $backdropDecl
+                    color: $textHex !important;
+                    overscroll-behavior: contain !important;
+                }
+                /* Transparent inner chat layers so wallpaper/pattern shows directly behind messages */
+                [class*="chat_"] > [class*="content_"],
+                [class*="chatContent_"],
+                [class*="messagesWrapper_"],
+                [class*="messagesWrapper_"] [class*="scroller_"],
+                [class*="scrollerContent_"],
+                [class*="scrollerInner_"],
+                [class*="chat_"] [class*="form_"],
+                [class*="chatContent_"] [class*="form_"],
+                [data-list-id="chat-messages"],
+                [role="log"] {
+                    background: transparent !important;
+                    background-color: transparent !important;
+                    --background-primary: transparent !important;
+                    --background-base-lower: transparent !important;
+                    --background-base-low: transparent !important;
+                    --bg-base-primary: transparent !important;
+                    --bg-overlay-chat: transparent !important;
+                    --chat-background-default: transparent !important;
+                }
+                """.trimIndent()
+            ).append('\n')
+        } else {
+            // Solid Theme Pack mode across root & chat layers (100% opaque, matches active Theme Pack!)
+            sb.append(
+                """
+                html, body, #app-mount, [class*="app_"], [class*="bg_"],
+                [class*="chat_"], [class*="chatContent_"],
+                [class*="messagesWrapper_"], [class*="messagesWrapper_"] [class*="scroller_"],
+                [class*="scrollerContent_"], [class*="scrollerInner_"], [class*="form_"] {
+                    background-color: $bgHex !important;
+                    background-image: none !important;
+                    color: $textHex !important;
+                    overscroll-behavior: contain !important;
+                }
+                """.trimIndent()
+            ).append('\n')
+        }
+
+        // Keep composer, reply bars, and text legibility sharp on both solid & wallpaper modes
+        sb.append(
+            """
+            [class*="channelTextArea_"], [class*="scrollableContainer_"], [class*="attachedBars_"] {
                 background-color: $inputHex !important;
                 border: ${themeState.archetype.borderWidthDp}px solid $borderHex !important;
                 border-radius: ${themeState.font.messageRadiusPx}px !important;
@@ -232,49 +337,14 @@ data class DiscordUiConfig(
             [class*="scrollerContent_"] {
                 padding-bottom: 28px !important;
             }
+            [class*="messageContent_"], [class*="markup_"], [class*="slateTextArea_"] {
+                color: $textHex !important;
+            }
+            [class*="placeholder_"] {
+                color: $textMutedHex !important;
+            }
             """.trimIndent()
         ).append('\n')
-
-        // Light-theme protection: flip Discord Web semantic colors so text NEVER blends into white bg!
-        if (tokens.isLight) {
-            sb.append(
-                """
-                :root, .theme-dark, .theme-light {
-                    --background-primary: $bgHex !important;
-                    --background-secondary: $surfaceHex !important;
-                    --background-tertiary: $inputHex !important;
-                    --channeltextarea-background: $inputHex !important;
-                    --text-normal: $textHex !important;
-                    --text-muted: $textMutedHex !important;
-                    --header-primary: $textHex !important;
-                    --header-secondary: $textSecHex !important;
-                    --interactive-normal: $textSecHex !important;
-                    --interactive-hover: $textHex !important;
-                    --interactive-active: $textHex !important;
-                    --channel-icon: $textSecHex !important;
-                    --channels-default: $textSecHex !important;
-                }
-                [class*="messageContent_"], [class*="markup_"], [class*="slateTextArea_"] {
-                    color: $textHex !important;
-                }
-                [class*="placeholder_"] {
-                    color: $textMutedHex !important;
-                }
-                """.trimIndent()
-            ).append('\n')
-        }
-
-        // Procedural lightweight CSS pattern (0 image / 0 network)
-        val patternCss = com.cordbubble.app.core.theme.WallpaperEngine.buildChatPatternCss(themeState.wallpaper.pattern, tokens)
-        if (patternCss.isNotBlank()) {
-            sb.append(
-                """
-                [class*="messagesWrapper_"] {
-                    $patternCss
-                }
-                """.trimIndent()
-            ).append('\n')
-        }
 
         // Highlight hover row cleanly for both dark & light themes
         val hoverTint = if (tokens.isLight) "rgba(0,0,0,0.04)" else "rgba(255,255,255,0.04)"

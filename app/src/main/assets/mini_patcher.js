@@ -162,6 +162,7 @@
         telemetryBlocked: 0,
         storesFound: [],
         pluginStatus: {},
+        pluginStats: {},
         activePlugins: [],
         autoDisabledPlugins: [],
         mountedSlots: [],
@@ -169,6 +170,65 @@
         errorCount: 0,
         recentErrors: []
     };
+
+    var pluginStats = Object.create(null);
+    diagnostics.pluginStats = pluginStats;
+
+    function setPluginStat(id, status, hits, detail) {
+        if (!id) return;
+        var prev = pluginStats[id] || { status: "WAITING", hits: 0, detail: "" };
+        var nextHits = (typeof hits === "number" && !isNaN(hits)) ? hits : prev.hits;
+        pluginStats[id] = {
+            status: status || prev.status || "WAITING",
+            hits: Math.max(0, nextHits),
+            detail: (typeof detail === "string") ? detail.slice(0, 140) : prev.detail
+        };
+    }
+
+    function bumpPluginHit(id, detail) {
+        if (!id) return;
+        var prev = pluginStats[id] || { status: "ACTIVE", hits: 0, detail: "" };
+        pluginStats[id] = {
+            status: "ACTIVE",
+            hits: Math.max(0, Number(prev.hits || 0)) + 1,
+            detail: (typeof detail === "string") ? detail.slice(0, 140) : prev.detail
+        };
+    }
+
+    // Unified window.fetch interceptor chain (prevents NoClientTelemetry & SilentTyping clobbering each other!)
+    var fetchInterceptors = Object.create(null);
+    var fetchInterceptorCount = 0;
+    var unifiedOrigFetch = null;
+    function addFetchInterceptor(id, fn) {
+        if (!id || typeof fn !== "function" || !window.fetch) return;
+        if (!fetchInterceptors[id]) fetchInterceptorCount += 1;
+        fetchInterceptors[id] = fn;
+        if (!unifiedOrigFetch) {
+            unifiedOrigFetch = window.fetch.bind(window);
+            window.fetch = function (input, init) {
+                if (!bootConfig.safeMode) {
+                    var url = (typeof input === "string") ? input : (input && input.url ? input.url : "");
+                    for (var key in fetchInterceptors) {
+                        if (!Object.prototype.hasOwnProperty.call(fetchInterceptors, key)) continue;
+                        try {
+                            var intercepted = fetchInterceptors[key](url, input, init);
+                            if (intercepted) return intercepted;
+                        } catch (_e) {}
+                    }
+                }
+                return unifiedOrigFetch(input, init);
+            };
+        }
+    }
+    function removeFetchInterceptor(id) {
+        if (!id || !fetchInterceptors[id]) return;
+        delete fetchInterceptors[id];
+        fetchInterceptorCount = Math.max(0, fetchInterceptorCount - 1);
+        if (fetchInterceptorCount === 0 && unifiedOrigFetch) {
+            window.fetch = unifiedOrigFetch;
+            unifiedOrigFetch = null;
+        }
+    }
 
     function bridgePost(payload) {
         try {
@@ -647,6 +707,11 @@
             unregisterSlot: function (slotName, slotId) { unregisterSlot(slotName, slotId); },
             addDomPass: function (fn) { addDomSubscriber(id, fn); },
             removeDomPass: function () { removeDomSubscriber(id); },
+            addFetchInterceptor: function (fn) { addFetchInterceptor(id, fn); },
+            removeFetchInterceptor: function () { removeFetchInterceptor(id); },
+            setStat: function (status, hits, detail) { setPluginStat(id, status, hits, detail); },
+            bumpHit: function (detail) { bumpPluginHit(id, detail); },
+            getStat: function () { return pluginStats[id] || { status: "WAITING", hits: 0, detail: "" }; },
             isTelemetryUrl: isTelemetryUrl,
             postToNative: bridgePost,
             recordError: function (e) { recordError("plugin:" + id, e); }
@@ -661,6 +726,7 @@
         diagnostics.pluginStatus[def.id] = "missed";
         var want = (def.id in bootConfig.enabledPlugins) ? !!bootConfig.enabledPlugins[def.id] : !!def.defaultEnabled;
         if (want && !bootConfig.safeMode) enablePlugin(def.id);
+        else setPluginStat(def.id, "OFF", 0, "");
         return true;
     }
 
@@ -669,6 +735,7 @@
         if (!def || pluginActive[id] || bootConfig.safeMode) return false;
         if (diagnostics.autoDisabledPlugins.indexOf(id) >= 0) return false;
         try {
+            setPluginStat(id, "WAITING", 0, "Đang chờ khớp giao diện…");
             if (typeof def.onMount === "function") def.onMount(makePluginCtx(id));
             pluginActive[id] = true;
             diagnostics.pluginStatus[id] = "matched";
@@ -677,6 +744,7 @@
             return true;
         } catch (err) {
             diagnostics.pluginStatus[id] = "error";
+            setPluginStat(id, "FAILED", 0, String((err && err.message) || err || "Lỗi"));
             diagnostics.autoDisabledPlugins.push(id);
             recordError("mount:" + id, err);
             return false;
@@ -687,16 +755,19 @@
         var def = plugins[id];
         if (!def || !pluginActive[id]) {
             diagnostics.pluginStatus[id] = "off";
+            setPluginStat(id, "OFF", 0, "");
             return false;
         }
         try {
-            if (typeof def.onUnmount === "function") def.onUnmount();
+            if (typeof def.onUnmount === "function") def.onUnmount(makePluginCtx(id));
         } catch (err) {
             recordError("unmount:" + id, err);
         }
         removeDomSubscriber(id);
+        removeFetchInterceptor(id);
         pluginActive[id] = false;
         diagnostics.pluginStatus[id] = "off";
+        setPluginStat(id, "OFF", 0, "");
         rebuildPluginStyles();
         refreshActivePluginsDiag();
         return true;
@@ -822,10 +893,18 @@
         category: "performance",
         defaultEnabled: true,
         styles:
-            '[class*="avatarDecoration_"],[class*="profileEffects_"],[class*="nameplate_"],' +
+            '[class*="avatarDecoration_"],[class*="avatarDecoration"],[class*="profileEffects_"],[class*="nameplate_"],' +
             '[class*="confetti_"],[class*="reactionInner_"] [class*="burstGlow_"],' +
             '[class*="effect_"][class*="background_"],[class*="banner_"] video{display:none !important;}' +
-            '*,*::before,*::after{backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;text-shadow:none !important;}'
+            '*,*::before,*::after{backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;text-shadow:none !important;}',
+        onMount: function (ctx) {
+            var countFn = function () {
+                var hits = document.querySelectorAll('[class*="avatarDecoration"],[class*="profileEffects_"],[class*="nameplate_"],[class*="confetti_"],[class*="burstGlow_"]').length;
+                ctx.setStat("ACTIVE", hits, hits > 0 ? ("Đã ẩn " + hits + " hiệu ứng trang trí") : "Đang canh (chưa gặp hiệu ứng trên kênh này)");
+            };
+            countFn();
+            ctx.addDomPass(countFn);
+        }
     });
 
     // 2. ZeroClutterUI (default ON)
@@ -836,11 +915,20 @@
         category: "performance",
         defaultEnabled: true,
         styles:
-            '[aria-label="Send a gift"],button[aria-label*="gift" i],' +
+            '[aria-label="Send a gift"],button[aria-label*="gift" i],button[aria-label*="quà" i],' +
             'a[href="/store"],a[href="/shop"],a[href="/quest-home"],' +
+            '[aria-label*="Shop" i],[aria-label*="Cửa hàng" i],[aria-label*="Quest" i],[aria-label*="Nhiệm vụ" i],' +
             '[class*="nowPlayingColumn_"],[class*="upsellBanner_"],' +
             '[class*="nitroUpsell_"],[class*="premiumBanner_"],' +
-            '[class*="shopButton_"]{display:none !important;}'
+            '[class*="shopButton_"]{display:none !important;}',
+        onMount: function (ctx) {
+            var countFn = function () {
+                var hits = document.querySelectorAll('[aria-label="Send a gift"],button[aria-label*="gift" i],button[aria-label*="quà" i],a[href="/store"],a[href="/shop"],a[href="/quest-home"],[class*="nowPlayingColumn_"],[class*="upsellBanner_"],[class*="nitroUpsell_"],[class*="premiumBanner_"],[class*="shopButton_"]').length;
+                ctx.setStat("ACTIVE", hits, hits > 0 ? ("Đã ẩn " + hits + " nút/mục thừa") : "CSS đang chạy (không có nút Nitro ở màn này)");
+            };
+            countFn();
+            ctx.addDomPass(countFn);
+        }
     });
 
     // 3. SmartMediaDownscaler (default ON)
@@ -851,10 +939,14 @@
         category: "performance",
         defaultEnabled: true,
         onMount: function (ctx) {
+            var totalScaled = 0;
+            ctx.setStat("WAITING", 0, "Đang chờ ảnh đại diện/biểu cảm…");
             ctx.addDomPass(function () {
                 var imgs = document.querySelectorAll(
                     '[class*="messagesWrapper_"] img[src*="cdn.discordapp.com/avatars/"],' +
                     '[class*="messagesWrapper_"] img[src*="cdn.discordapp.com/emojis/"],' +
+                    '[class*="messagesWrapper_"] img[src*="media.discordapp.net/avatars/"],' +
+                    '[role="log"] img[src*="cdn.discordapp.com/avatars/"],' +
                     '[class*="membersWrap_"] img[src*="cdn.discordapp.com/avatars/"]'
                 );
                 for (var i = 0; i < imgs.length; i++) {
@@ -869,7 +961,9 @@
                     img.loading = "lazy";
                     img.decoding = "async";
                     img.dataset.cbScaled = "1";
+                    totalScaled += 1;
                 }
+                if (totalScaled > 0) ctx.setStat("ACTIVE", totalScaled, "Đã nén " + totalScaled + " ảnh nhỏ");
             });
         }
     });
@@ -883,8 +977,10 @@
         category: "performance",
         defaultEnabled: true,
         onMount: function (ctx) {
+            var totalPaused = 0;
+            ctx.setStat("ACTIVE", 0, "Đang canh video/GIF trên khung chat");
             ctx.addDomPass(function () {
-                var vids = document.querySelectorAll('[class*="messagesWrapper_"] video');
+                var vids = document.querySelectorAll('[class*="messagesWrapper_"] video, [role="log"] video');
                 for (var i = 0; i < vids.length; i++) {
                     var v = vids[i];
                     if (v.dataset.cbPausedInit === "1") continue;
@@ -892,12 +988,14 @@
                     v.preload = "none";
                     try { v.pause(); } catch (_e) {}
                     v.dataset.cbPausedInit = "1";
+                    totalPaused += 1;
                 }
+                if (totalPaused > 0) ctx.setStat("ACTIVE", totalPaused, "Đã dừng " + totalPaused + " video tự chạy");
             });
             if (!mediaClickRef) {
                 mediaClickRef = function (ev) {
                     var target = ev.target;
-                    if (target && target.tagName === "VIDEO" && target.closest('[class*="messagesWrapper_"]')) {
+                    if (target && target.tagName === "VIDEO" && target.closest('[class*="messagesWrapper_"], [role="log"]')) {
                         try {
                             if (target.paused) {
                                 var p = target.play();
@@ -927,6 +1025,8 @@
         category: "performance",
         defaultEnabled: false,
         onMount: function (ctx) {
+            var replaced = 0;
+            ctx.setStat("WAITING", 0, "Chưa gặp khung video nhúng");
             ctx.addDomPass(function () {
                 var iframes = document.querySelectorAll(
                     '[class*="messagesWrapper_"] iframe[src*="youtube"],' +
@@ -974,6 +1074,8 @@
                     fr.dataset.cbLite = "1";
                     fr.style.display = "none";
                     fr.parentNode.insertBefore(card, fr);
+                    replaced += 1;
+                    ctx.setStat("ACTIVE", replaced, "Đã thu gọn " + replaced + " khung nhúng");
                 }
             });
         },
@@ -990,8 +1092,7 @@
         }
     });
 
-    // 6. NoClientTelemetry (default ON)
-    var origFetch = null;
+    // 6. NoClientTelemetry (default ON — unified fetch chain + native interception!)
     var origBeacon = null;
     registerPlugin({
         id: "NoClientTelemetry",
@@ -999,38 +1100,37 @@
         description: "Vô hiệu hóa tracking/analytics phía client (/science, /track, sentry.io).",
         category: "performance",
         defaultEnabled: true,
-        onMount: function () {
-            if (window.fetch && !origFetch) {
-                origFetch = window.fetch.bind(window);
-                window.fetch = function (input, init) {
-                    var url = (typeof input === "string") ? input : (input && input.url ? input.url : "");
-                    if (!bootConfig.safeMode && isTelemetryUrl(url)) {
-                        diagnostics.telemetryBlocked += 1;
-                        return Promise.resolve(new Response("", { status: 204, statusText: "No Content" }));
-                    }
-                    return origFetch(input, init);
-                };
-            }
+        onMount: function (ctx) {
+            ctx.setStat("ACTIVE", diagnostics.telemetryBlocked, "Chặn ở cả tầng mạng máy và JS");
+            ctx.addFetchInterceptor(function (url) {
+                if (isTelemetryUrl(url)) {
+                    diagnostics.telemetryBlocked += 1;
+                    ctx.setStat("ACTIVE", diagnostics.telemetryBlocked, "Đã chặn " + diagnostics.telemetryBlocked + " yêu cầu JS");
+                    return Promise.resolve(new Response("", { status: 204, statusText: "No Content" }));
+                }
+                return null;
+            });
             if (navigator && typeof navigator.sendBeacon === "function" && !origBeacon) {
                 origBeacon = navigator.sendBeacon.bind(navigator);
                 navigator.sendBeacon = function (url, data) {
                     if (!bootConfig.safeMode && isTelemetryUrl(url)) {
                         diagnostics.telemetryBlocked += 1;
+                        ctx.setStat("ACTIVE", diagnostics.telemetryBlocked, "Đã chặn " + diagnostics.telemetryBlocked + " yêu cầu JS");
                         return true;
                     }
                     return origBeacon(url, data);
                 };
             }
         },
-        onUnmount: function () {
-            if (origFetch) { window.fetch = origFetch; origFetch = null; }
+        onUnmount: function (ctx) {
+            ctx.removeFetchInterceptor();
             if (origBeacon && navigator) { navigator.sendBeacon = origBeacon; origBeacon = null; }
         }
     });
 
     // --- Group 2: Zalo/Vencord UI via Flux Stores ---
 
-    // 7. TrueBubbleLayout (default OFF)
+    // 7. TrueBubbleLayout (default OFF — safe fallback without touching tokens!)
     registerPlugin({
         id: "TrueBubbleLayout",
         name: "Tin nhắn bong bóng kiểu Zalo",
@@ -1040,20 +1140,33 @@
         styles:
             '[data-cb-self="true"] [class*="contents_"],' +
             '[data-cb-self="false"] [class*="contents_"]{display:flex !important;flex-direction:column !important;}' +
-            '[data-cb-self="true"] [class*="messageContent_"]{align-self:flex-end !important;background:#1E293B !important;border:1px solid #334155 !important;border-radius:10px 10px 3px 10px !important;padding:6px 10px !important;max-width:84% !important;margin-left:auto !important;}' +
-            '[data-cb-self="false"] [class*="messageContent_"]{align-self:flex-start !important;background:#141414 !important;border:1px solid #262626 !important;border-radius:10px 10px 10px 3px !important;padding:6px 10px !important;max-width:84% !important;}' +
+            '[data-cb-self="true"] [class*="messageContent_"]{align-self:flex-end !important;background:var(--fc-surface-elevated,#1E293B) !important;border:1px solid var(--fc-accent,#334155) !important;border-radius:14px 14px 3px 14px !important;padding:6px 10px !important;max-width:84% !important;margin-left:auto !important;}' +
+            '[data-cb-self="false"] [class*="messageContent_"]{align-self:flex-start !important;background:var(--fc-surface,#141414) !important;border:1px solid var(--fc-border,#262626) !important;border-radius:14px 14px 14px 3px !important;padding:6px 10px !important;max-width:84% !important;}' +
             '[data-cb-self="true"] [class*="header_"]{text-align:right !important;margin-left:auto !important;}',
         onMount: function (ctx) {
             var lastAuthorSelf = false;
+            ctx.setStat("WAITING", 0, "Đang tìm tên/ID tài khoản…");
             ctx.addDomPass(function () {
                 var userStore = ctx.findStore("UserStore");
                 var me = null;
                 try { me = userStore && userStore.getCurrentUser ? userStore.getCurrentUser() : null; } catch (_e) {}
                 var myName = me ? (me.globalName || me.username || "") : "";
                 var myId = me ? String(me.id || "") : "";
-                if (!myName && !myId) return;
+                if (!myName && !myId) {
+                    // Safe DOM fallback from bottom account panel (no token read!)
+                    var panelName = document.querySelector('[class*="panels_"] [class*="nameTag_"] [class*="panelTitle_"], [class*="panels_"] [class*="nameTag_"] > div:first-child');
+                    if (panelName) myName = (panelName.textContent || "").trim();
+                    var panelAvatar = document.querySelector('[class*="panels_"] img[src*="/avatars/"]');
+                    var pm = panelAvatar ? String(panelAvatar.src || "").match(/\/avatars\/(\d+)\//) : null;
+                    if (pm) myId = pm[1];
+                }
+                if (!myName && !myId) {
+                    ctx.setStat("WAITING", 0, "Chưa tìm thấy ID/tên tài khoản hiện tại");
+                    return;
+                }
 
                 var items = ctx.queryAll("messageItem");
+                var aligned = 0;
                 for (var i = 0; i < items.length; i++) {
                     var el = items[i];
                     var authorEl = el.querySelector('[class*="username_"]');
@@ -1064,7 +1177,9 @@
                         lastAuthorSelf = imgMatch || (!!myName && txt === myName);
                     }
                     el.setAttribute("data-cb-self", lastAuthorSelf ? "true" : "false");
+                    aligned += 1;
                 }
+                ctx.setStat(aligned > 0 ? "ACTIVE" : "WAITING", aligned, aligned > 0 ? ("Đã căn " + aligned + " tin nhắn") : "Đang chờ tin nhắn trên kênh");
             });
         },
         onUnmount: function () {
@@ -1085,15 +1200,17 @@
         category: "ui",
         defaultEnabled: true,
         styles: landscapeHudStyle,
-        onMount: function () {
+        onMount: function (ctx) {
             if (document.documentElement) {
                 document.documentElement.setAttribute("data-cb-orientation", bootConfig.isLandscape ? "landscape" : "portrait");
             }
+            ctx.setStat("ACTIVE", bootConfig.isLandscape ? 1 : 0, bootConfig.isLandscape ? "Đang bật chế độ ngang" : "Sẵn sàng khi xoay ngang");
         },
         onConfigChange: function (cfg) {
             if (document.documentElement) {
                 document.documentElement.setAttribute("data-cb-orientation", cfg.isLandscape ? "landscape" : "portrait");
             }
+            setPluginStat("LandscapeGamingHUD", "ACTIVE", cfg.isLandscape ? 1 : 0, cfg.isLandscape ? "Đang bật chế độ ngang" : "Sẵn sàng khi xoay ngang");
         }
     });
 
@@ -1107,6 +1224,7 @@
         styles:
             '[class*="repliedMessage_"] [class*="username_"]{font-weight:700 !important;}',
         onMount: function (ctx) {
+            ctx.setStat("WAITING", 0, "Đang chờ tin trả lời có màu vai trò");
             ctx.addDomPass(function () {
                 var colorMap = Object.create(null);
                 var names = document.querySelectorAll('[class*="messagesWrapper_"] [class*="username_"]');
@@ -1117,13 +1235,16 @@
                     if (key && col && col !== "inherit") colorMap[key] = col;
                 }
                 var replies = document.querySelectorAll('[class*="repliedMessage_"] [class*="username_"]');
+                var colored = 0;
                 for (var j = 0; j < replies.length; j++) {
                     var r = replies[j];
                     var rKey = (r.textContent || "").trim().replace(/^@/, "");
-                    if (rKey && colorMap[rKey] && (!r.style || !r.style.color)) {
-                        r.style.color = colorMap[rKey];
+                    if (rKey && colorMap[rKey]) {
+                        if (!r.style || !r.style.color) r.style.color = colorMap[rKey];
+                        colored += 1;
                     }
                 }
+                if (colored > 0) ctx.setStat("ACTIVE", colored, "Đã tô màu " + colored + " khung trả lời");
             });
         }
     });
@@ -1136,13 +1257,18 @@
         category: "ui",
         defaultEnabled: false,
         onMount: function (ctx) {
+            ctx.setStat("WAITING", 0, "Đang tìm PresenceStore…");
             ctx.addDomPass(function () {
                 var presenceStore = ctx.findStore("PresenceStore");
-                if (!presenceStore || typeof presenceStore.getClientStatus !== "function") return;
+                if (!presenceStore || typeof presenceStore.getClientStatus !== "function") {
+                    ctx.setStat("WAITING", 0, "Chưa tìm thấy PresenceStore trên bản Web này");
+                    return;
+                }
                 var headers = ctx.queryAll("messageHeader");
+                var count = 0;
                 for (var i = 0; i < headers.length; i++) {
                     var h = headers[i];
-                    if (h.querySelector(".cb-platform-badge")) continue;
+                    if (h.querySelector(".cb-platform-badge")) { count += 1; continue; }
                     var item = h.closest('[id^="chat-messages-"]');
                     var img = item ? item.querySelector('img[src*="/avatars/"]') : null;
                     var m = img ? (img.src || "").match(/\/avatars\/(\d+)\//) : null;
@@ -1156,7 +1282,9 @@
                     badge.className = "cb-platform-badge";
                     badge.textContent = label;
                     h.appendChild(badge);
+                    count += 1;
                 }
+                ctx.setStat(count > 0 ? "ACTIVE" : "WAITING", count, count > 0 ? ("Đã gắn " + count + " nhãn thiết bị") : "Chưa có dữ liệu trạng thái trực tuyến");
             });
         },
         onUnmount: function () {
@@ -1177,6 +1305,7 @@
         category: "system",
         defaultEnabled: true,
         onMount: function (ctx) {
+            var jumps = 0;
             window.__cbFluxNavigate = function (targetPath) {
                 if (!targetPath || typeof targetPath !== "string") return false;
                 var cleanPath = targetPath;
@@ -1187,13 +1316,18 @@
                     var router = ctx.findStore("NavigationRouter") || ctx.findByProps("transitionTo");
                     if (router && typeof router.transitionTo === "function") {
                         router.transitionTo(cleanPath);
+                        jumps += 1;
+                        ctx.setStat("ACTIVE", jumps, "Đã chuyển kênh tức thì " + jumps + " lần");
                         return true;
                     }
+                    ctx.setStat("WAITING", jumps, "Không tìm thấy NavigationRouter (dùng fallback URL)");
                 } catch (err) {
                     ctx.recordError(err);
                 }
                 return false;
             };
+            var hasRouter = !!(ctx.findStore("NavigationRouter") || ctx.findByProps("transitionTo"));
+            ctx.setStat(hasRouter ? "ACTIVE" : "WAITING", 0, hasRouter ? "NavigationRouter đã sẵn sàng" : "Sẽ dùng fallback URL nếu không thấy router");
         },
         onUnmount: function () {
             try { delete window.__cbFluxNavigate; } catch (_e) {}
@@ -1213,18 +1347,24 @@
         category: "system",
         defaultEnabled: true,
         onMount: function (ctx) {
+            var eventsSeen = 0;
             var attach = function () {
                 if (fluxSubscribed) return;
                 var dispatcher = ctx.findStore("FluxDispatcher");
                 var userStore = ctx.findStore("UserStore");
                 var channelStore = ctx.findStore("ChannelStore");
                 var readStore = ctx.findStore("ReadStateStore");
-                if (!dispatcher || typeof dispatcher.subscribe !== "function") return;
+                if (!dispatcher || typeof dispatcher.subscribe !== "function") {
+                    ctx.setStat("WAITING", 0, "Chưa tìm thấy FluxDispatcher (đang dùng theo dõi <title>)");
+                    return;
+                }
 
                 onFluxMsg = function (ev) {
                     try {
                         var msg = ev && ev.message;
                         if (!msg || !msg.channel_id) return;
+                        eventsSeen += 1;
+                        ctx.setStat("ACTIVE", eventsSeen, "Đã nhận " + eventsSeen + " sự kiện tin nhắn");
                         var me = (userStore && userStore.getCurrentUser) ? userStore.getCurrentUser() : null;
                         if (me && msg.author && String(msg.author.id) === String(me.id)) return;
                         var ch = (channelStore && channelStore.getChannel) ? channelStore.getChannel(msg.channel_id) : null;
@@ -1268,9 +1408,9 @@
                 dispatcher.subscribe("MESSAGE_ACK", onFluxAck);
                 activeDispatcherRef = dispatcher;
                 fluxSubscribed = true;
+                ctx.setStat("ACTIVE", eventsSeen, "Đã gắn FluxDispatcher thành công");
             };
             attach();
-            // Retry lazily when chunks settle
             if (!fluxSubscribed) {
                 setTimeout(attach, 4000);
                 setTimeout(attach, 10000);
@@ -1300,11 +1440,13 @@
         category: "utility",
         defaultEnabled: true,
         onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Sẵn sàng đánh dấu đã đọc");
             window.__cbMarkCurrentRead = function () {
                 try {
                     var btn = document.querySelector('[aria-label*="Mark As Read" i], [aria-label*="Mark as read" i], button[class*="markAsRead_"]');
                     if (btn) {
                         btn.click();
+                        ctx.bumpHit("Đã bấm nút Đánh dấu đã đọc");
                         return true;
                     }
                     var sc = ctx.query("scroller");
@@ -1313,6 +1455,7 @@
                     var m = (location.pathname || "").match(/^\/channels\/(@me|\d+)\/(\d+)/);
                     if (dispatcher && m && typeof dispatcher.dispatch === "function") {
                         dispatcher.dispatch({ type: "CHANNEL_ACK", channelId: m[2] });
+                        ctx.bumpHit("Đã gửi CHANNEL_ACK");
                         return true;
                     }
                 } catch (err) {
@@ -1374,8 +1517,10 @@
         category: "utility",
         defaultEnabled: true,
         onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Đang nghe thao tác sao chép/nhắc tên");
             if (!copyListenerRef) {
                 copyListenerRef = function () {
+                    ctx.bumpHit("Đã rung phản hồi");
                     ctx.postToNative({ type: "haptic", kind: "tick" });
                 };
                 document.addEventListener("copy", copyListenerRef, true);
@@ -1403,6 +1548,7 @@
                 if (document.documentElement) {
                     document.documentElement.setAttribute("data-cb-orientation", isLand ? "landscape" : "portrait");
                 }
+                ctx.setStat("ACTIVE", isLand ? 1 : 0, isLand ? "Đang ở chế độ ngang" : "Đang ở chế độ dọc");
             };
             syncOrient();
             ctx.addDomPass(syncOrient);
@@ -1434,6 +1580,7 @@
             storesFound: diagnostics.storesFound.slice(),
             telemetryBlocked: diagnostics.telemetryBlocked,
             pluginStatus: diagnostics.pluginStatus,
+            pluginStats: pluginStats,
             activePlugins: diagnostics.activePlugins.slice(),
             autoDisabledPlugins: diagnostics.autoDisabledPlugins.slice(),
             mountedSlots: diagnostics.mountedSlots.slice(),
@@ -1443,6 +1590,75 @@
         };
     }
 
+    // Real runtime verification probe (zero placebo — fetches wallpaper & inspects computed styles!)
+    function verifyState(reqId) {
+        function styleOf(sel) {
+            var el = null;
+            try { el = document.querySelector(sel); } catch (_e) {}
+            if (!el) return null;
+            var cs = getComputedStyle(el);
+            return {
+                bgColor: cs.backgroundColor,
+                hasBgImage: !!(cs.backgroundImage && cs.backgroundImage !== "none")
+            };
+        }
+        var rootCs = getComputedStyle(document.documentElement);
+        var msgEl = document.querySelector('[class*="messageContent_"]');
+        var s = bootConfig.pluginSettings || {};
+        var wallUrl = s.chatWallpaperUrl || "";
+        var wallEnabled = !bootConfig.safeMode && !!(bootConfig.enabledPlugins && bootConfig.enabledPlugins.CustomChatWallpaper);
+        var report = {
+            schemaVersion: SCHEMA_VERSION,
+            safeMode: !!bootConfig.safeMode,
+            pattern: (bootConfig.tokens && bootConfig.tokens.pattern) || "NONE",
+            wallEnabled: wallEnabled,
+            wallUrl: wallUrl,
+            wallFetchStatus: wallUrl ? "pending" : "none",
+            wallBytes: 0,
+            bgBaseLowerVar: rootCs.getPropertyValue("--background-base-lower").trim(),
+            bgPrimaryVar: rootCs.getPropertyValue("--background-primary").trim(),
+            fcCanvasVar: rootCs.getPropertyValue("--fc-canvas").trim(),
+            body: styleOf("body"),
+            chat: styleOf('[class*="chat_"]'),
+            chatContent: styleOf('[class*="chatContent_"]'),
+            messagesWrapper: styleOf('[class*="messagesWrapper_"]'),
+            scroller: styleOf('[class*="messagesWrapper_"] [class*="scroller_"]'),
+            form: styleOf('[class*="chat_"] [class*="form_"]'),
+            fontFamily: msgEl ? getComputedStyle(msgEl).fontFamily : "",
+            jsHeapMb: (window.performance && performance.memory && performance.memory.usedJSHeapSize)
+                ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1,
+            layer3Present: !!document.getElementById("fc-layer-3-layout"),
+            layer4Present: !!document.getElementById("fc-layer-4-plugins"),
+            blockedWallByChild: false
+        };
+        if (wallEnabled && wallUrl) {
+            var mw = report.messagesWrapper;
+            var sc = report.scroller;
+            var cc = report.chatContent;
+            var isOpaque = function (o) {
+                return !!(o && o.bgColor && o.bgColor !== "rgba(0, 0, 0, 0)" && o.bgColor !== "transparent");
+            };
+            report.blockedWallByChild = isOpaque(cc) || isOpaque(mw) || isOpaque(sc);
+        }
+        var emit = function () {
+            bridgePost({ type: "core_verify", reqId: String(reqId || ""), report: report });
+        };
+        if (wallUrl && window.fetch) {
+            window.fetch(wallUrl).then(function (res) {
+                report.wallFetchStatus = res.ok ? ("HTTP " + res.status) : ("FAIL HTTP " + res.status);
+                return res.ok ? res.blob() : null;
+            }).then(function (blob) {
+                report.wallBytes = blob ? blob.size : 0;
+                emit();
+            }).catch(function (err) {
+                report.wallFetchStatus = "ERROR: " + String(err || "fetch");
+                emit();
+            });
+        } else {
+            emit();
+        }
+    }
+
     // ---- Expose Unified Global Core (FloatCord primary + legacy CordBubble alias) ----
     var coreApi = {
         schemaVersion: SCHEMA_VERSION,
@@ -1450,6 +1666,10 @@
         selectors: SELECTORS,
         query: queryFirst,
         queryAll: queryAll,
+        net: {
+            addFetchInterceptor: addFetchInterceptor,
+            removeFetchInterceptor: removeFetchInterceptor
+        },
         styles: {
             layers: LAYER_ORDER.slice(),
             setLayer: setStyleLayer,
@@ -1458,6 +1678,7 @@
         },
         setOrientation: setOrientation,
         startInspector: startInspector,
+        verifyState: verifyState,
         reportUserScriptError: function (msg) { recordError("userscript", msg); },
         webpack: {
             findModule: findModule,
@@ -1472,7 +1693,7 @@
             list: function () {
                 return pluginOrder.map(function (id) {
                     var p = plugins[id];
-                    return { id: p.id, name: p.name, category: p.category, enabled: !!pluginActive[id], status: diagnostics.pluginStatus[id] || "missed" };
+                    return { id: p.id, name: p.name, category: p.category, enabled: !!pluginActive[id], status: diagnostics.pluginStatus[id] || "missed", stat: pluginStats[id] || null };
                 });
             }
         },
@@ -1494,12 +1715,25 @@
     window.__FloatCordCore = coreApi;
     window.__CordBubbleCore = coreApi;
 
-    // Boot early at DocumentStart!
+    // Boot early at DocumentStart and consume any queued config from bridge_init.js!
     if (bootConfig.patcherEnabled && !bootConfig.safeMode) {
         installChunkInterceptor();
     }
     rebuildTokensLayer();
-    rebuildBaseLayer();
+    if (window.__FC_PENDING_COMPACT_CSS__) {
+        setCompactCss(window.__FC_PENDING_COMPACT_CSS__.enabled, window.__FC_PENDING_COMPACT_CSS__.text);
+        delete window.__FC_PENDING_COMPACT_CSS__;
+    } else {
+        rebuildBaseLayer();
+    }
+    if (window.__FC_PENDING_DYNAMIC_CSS__) {
+        setStyleLayer("fc-layer-3-layout", window.__FC_PENDING_DYNAMIC_CSS__.enabled, window.__FC_PENDING_DYNAMIC_CSS__.text);
+        delete window.__FC_PENDING_DYNAMIC_CSS__;
+    }
+    if (window.__FC_PENDING_BOOT_CONFIG__) {
+        applyConfig(window.__FC_PENDING_BOOT_CONFIG__);
+        delete window.__FC_PENDING_BOOT_CONFIG__;
+    }
     if (!bootConfig.safeMode) rebuildCustomCssLayer();
 
     function onReady() {

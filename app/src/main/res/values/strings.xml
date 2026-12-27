@@ -422,4 +422,22 @@
     <string name="preview_chat_other">Chào bạn, thử theme mới nhé!</string>
     <string name="preview_chat_self">Đẹp và siêu mượt luôn.</string>
     <string name="menu_inspect_element">Chạm lấy tên vùng giao diện</string>
+
+    <!-- Real RAM HUD & Honest WebView Verification -->
+    <string name="label_show_ram_chip">Hiển thị mức RAM trên khung chat</string>
+    <string name="section_ram_live">BỘ NHỚ RAM ĐANG DÙNG</string>
+    <string name="btn_verify_webview">Kiểm tra thực tế WebView</string>
+    <string name="btn_run_live_check">Chạy kiểm tra ngay</string>
+    <string name="ram_chip_default">-- MB</string>
+    <string name="ram_detail_title">Bộ nhớ RAM đang dùng</string>
+    <string name="ram_detail_app">Ứng dụng (PSS thật): %1$d MB</string>
+    <string name="ram_detail_split">Kotlin: %1$d MB • Nhân đồ họa/Web: %2$d MB</string>
+    <string name="ram_detail_js">Trang Discord (JS Heap): %1$d MB</string>
+    <string name="ram_detail_device">RAM máy: %1$.1f / %2$.1f GB (Còn %3$d MB)</string>
+    <string name="ram_detail_low_warn">Cảnh báo: Máy đang sắp hết RAM</string>
+    <string name="verify_dialog_title">Kiểm tra thực tế WebView</string>
+    <string name="plugins_stat_offline">Chưa thể đo thực tế (hãy bật bong bóng)</string>
+    <string name="plugins_stat_waiting">Chờ khớp</string>
+    <string name="plugins_stat_failed">Không khớp / Lỗi</string>
+    <string name="plugins_stat_active">Đang chạy</string>
 </resources>

@@ -33,6 +33,9 @@ class CordBubbleApp : Application() {
     @Volatile
     var activeInspectorTrigger: (() -> Unit)? = null
 
+    @Volatile
+    var activeVerifyProvider: (((String) -> Unit) -> Unit)? = null
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -77,6 +80,15 @@ class CordBubbleApp : Application() {
         val trigger = activeInspectorTrigger ?: return false
         trigger()
         return true
+    }
+
+    fun requestWebViewVerify(callback: (String) -> Unit) {
+        val provider = activeVerifyProvider
+        if (provider != null) {
+            provider(callback)
+        } else {
+            callback("")
+        }
     }
 
     private fun createNotificationChannels() {

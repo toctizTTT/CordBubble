@@ -33,6 +33,7 @@ object WallpaperEngine {
     private const val FILE_LAUNCHER = "launcher_wallpaper.jpg"
     private const val FILE_LAUNCHER_BLUR = "launcher_wallpaper_blurred.jpg"
     private const val FILE_CHAT = "chat_wallpaper.jpg"
+    private const val FILE_CHAT_BLUR = "chat_wallpaper_blurred.jpg"
     private const val MAX_DIM = 1440
     private const val MAX_BLUR_DIM = 720
 
@@ -48,8 +49,14 @@ object WallpaperEngine {
         if (!exists()) mkdirs()
     }
 
-    fun getChatWallpaperFile(filesDir: File): File? =
-        File(wallDir(filesDir), FILE_CHAT).takeIf { it.exists() && it.length() > 0L }
+    fun getChatWallpaperFile(filesDir: File, blurred: Boolean = false): File? {
+        val dir = wallDir(filesDir)
+        if (blurred) {
+            val blurFile = File(dir, FILE_CHAT_BLUR)
+            if (blurFile.exists() && blurFile.length() > 0L) return blurFile
+        }
+        return File(dir, FILE_CHAT).takeIf { it.exists() && it.length() > 0L }
+    }
 
     fun getLauncherWallpaperFile(filesDir: File, blurred: Boolean): File? {
         val target = File(wallDir(filesDir), if (blurred) FILE_LAUNCHER_BLUR else FILE_LAUNCHER)
@@ -62,7 +69,8 @@ object WallpaperEngine {
         context: Context,
         uri: Uri,
         blurPx: Int,
-        syncToChat: Boolean = false
+        syncToChat: Boolean = false,
+        chatBlurPx: Int = blurPx
     ): String? {
         val filesDir = context.applicationContext.filesDir
         val bmp = decodeDownscaled(context, uri, MAX_DIM) ?: return null
@@ -75,10 +83,11 @@ object WallpaperEngine {
             if (syncToChat) {
                 val chatFile = File(dir, FILE_CHAT)
                 mainFile.copyTo(chatFile, overwrite = true)
+                writeBlurredCopy(bmp, File(dir, FILE_CHAT_BLUR), chatBlurPx)
                 AppPrefs.chatWallpaperPath = chatFile.absolutePath
                 AppPrefs.chatWallpaperVersion = System.currentTimeMillis()
             }
-            writeBlurredLauncherCopy(bmp, dir, blurPx)
+            writeBlurredCopy(bmp, File(dir, FILE_LAUNCHER_BLUR), blurPx)
             bmp.recycle()
             cachedLauncherBmp?.let { if (!it.isRecycled) it.recycle() }
             cachedLauncherBmp = null
@@ -91,15 +100,18 @@ object WallpaperEngine {
         }
     }
 
-    fun saveChatWallpaperFromUri(context: Context, uri: Uri): String? {
+    fun saveChatWallpaperFromUri(context: Context, uri: Uri, blurPx: Int = 0): String? {
         val filesDir = context.applicationContext.filesDir
         val bmp = decodeDownscaled(context, uri, MAX_DIM) ?: return null
         return try {
-            val chatFile = File(wallDir(filesDir), FILE_CHAT)
+            val dir = wallDir(filesDir)
+            val chatFile = File(dir, FILE_CHAT)
             FileOutputStream(chatFile).use { out ->
                 bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
             }
+            writeBlurredCopy(bmp, File(dir, FILE_CHAT_BLUR), blurPx)
             bmp.recycle()
+            AppPrefs.chatWallpaperPath = chatFile.absolutePath
             AppPrefs.chatWallpaperVersion = System.currentTimeMillis()
             chatFile.absolutePath
         } catch (_: Exception) {
@@ -116,12 +128,31 @@ object WallpaperEngine {
                 try {
                     val bmp = BitmapFactory.decodeFile(srcFile.absolutePath)
                     if (bmp != null) {
-                        writeBlurredLauncherCopy(bmp, wallDir(filesDir), blurPx)
+                        writeBlurredCopy(bmp, File(wallDir(filesDir), FILE_LAUNCHER_BLUR), blurPx)
                         bmp.recycle()
                         cachedLauncherBmp?.let { if (!it.isRecycled) it.recycle() }
                         cachedLauncherBmp = null
                         cachedLauncherKey = ""
                         AppPrefs.launcherWallpaperVersion = System.currentTimeMillis()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            mainHandler.post(onDone)
+        }
+    }
+
+    fun reblurChatWallpaperAsync(context: Context, blurPx: Int, onDone: () -> Unit) {
+        val filesDir = context.applicationContext.filesDir
+        executor.execute {
+            val srcFile = File(wallDir(filesDir), FILE_CHAT)
+            if (srcFile.exists() && srcFile.length() > 0L) {
+                try {
+                    val bmp = BitmapFactory.decodeFile(srcFile.absolutePath)
+                    if (bmp != null) {
+                        writeBlurredCopy(bmp, File(wallDir(filesDir), FILE_CHAT_BLUR), blurPx)
+                        bmp.recycle()
+                        AppPrefs.chatWallpaperVersion = System.currentTimeMillis()
                     }
                 } catch (_: Exception) {
                 }
@@ -141,7 +172,9 @@ object WallpaperEngine {
     }
 
     fun clearChatWallpaper(contextFilesDir: File) {
-        File(wallDir(contextFilesDir), FILE_CHAT).delete()
+        val dir = wallDir(contextFilesDir)
+        File(dir, FILE_CHAT).delete()
+        File(dir, FILE_CHAT_BLUR).delete()
         AppPrefs.chatWallpaperVersion = System.currentTimeMillis()
     }
 
@@ -160,8 +193,7 @@ object WallpaperEngine {
         }
     }
 
-    private fun writeBlurredLauncherCopy(source: Bitmap, dir: File, blurPx: Int) {
-        val blurFile = File(dir, FILE_LAUNCHER_BLUR)
+    private fun writeBlurredCopy(source: Bitmap, blurFile: File, blurPx: Int) {
         if (blurPx <= 0) {
             blurFile.delete()
             return
@@ -343,15 +375,15 @@ object WallpaperEngine {
     }
 
     fun buildChatPatternCss(pattern: WallpaperPattern, tokens: ThemeTokens): String {
-        val ink = if (tokens.isLight) "rgba(0,0,0,0.09)" else "rgba(255,255,255,0.08)"
+        val ink = if (tokens.isLight) "rgba(0,0,0,0.11)" else "rgba(255,255,255,0.09)"
         return when (pattern) {
             WallpaperPattern.NONE -> ""
             WallpaperPattern.DOT_GRID ->
-                "background-image: radial-gradient($ink 1px, transparent 1px) !important; background-size: 16px 16px !important;"
+                "background-image: radial-gradient($ink 1.1px, transparent 1.1px) !important; background-size: 16px 16px !important; background-repeat: repeat !important;"
             WallpaperPattern.FINE_GRID ->
-                "background-image: linear-gradient(to right, $ink 1px, transparent 1px), linear-gradient(to bottom, $ink 1px, transparent 1px) !important; background-size: 20px 20px !important;"
+                "background-image: linear-gradient(to right, $ink 1px, transparent 1px), linear-gradient(to bottom, $ink 1px, transparent 1px) !important; background-size: 20px 20px !important; background-repeat: repeat !important;"
             WallpaperPattern.SCANLINE ->
-                "background-image: repeating-linear-gradient(to bottom, $ink 0px, $ink 1px, transparent 1px, transparent 4px) !important;"
+                "background-image: repeating-linear-gradient(to bottom, $ink 0px, $ink 1px, transparent 1px, transparent 4px) !important; background-repeat: repeat !important;"
         }
     }
 

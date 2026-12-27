@@ -27,6 +27,7 @@ object AppPrefs {
     private const val KEY_MSG_PREVIEW_MAX_LINES = "msg_preview_max_lines"
     private const val KEY_HIDE_PREVIEW_LANDSCAPE = "hide_preview_landscape"
     private const val KEY_SHOW_MINI_APP_BADGE = "show_mini_app_badge"
+    private const val KEY_SHOW_RAM_CHIP = "show_ram_chip_on_panel"
     private const val KEY_HIBERNATE_MINUTES = "hibernate_minutes"
     private const val KEY_AUTO_HIBERNATE_LOW_MEM = "auto_hibernate_on_low_memory"
     private const val KEY_LAST_CHANNEL_URL = "last_channel_url"
@@ -159,6 +160,12 @@ object AppPrefs {
         get() = prefs.getBoolean(KEY_SHOW_MINI_APP_BADGE, true)
         set(value) {
             prefs.edit().putBoolean(KEY_SHOW_MINI_APP_BADGE, value).apply()
+        }
+
+    var showRamChipOnPanel: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_RAM_CHIP, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_RAM_CHIP, value).apply()
         }
 
     /** Default 0 = auto-hibernate disabled so Discord stays alive when minimized. */
@@ -361,8 +368,8 @@ object AppPrefs {
         pluginSettingsJson = obj.toString()
     }
 
-    fun saveChatWallpaperFromUri(context: Context, uri: Uri): String? {
-        val saved = com.cordbubble.app.core.theme.WallpaperEngine.saveChatWallpaperFromUri(context, uri)
+    fun saveChatWallpaperFromUri(context: Context, uri: Uri, blurPx: Int = 0): String? {
+        val saved = com.cordbubble.app.core.theme.WallpaperEngine.saveChatWallpaperFromUri(context, uri, blurPx)
         if (saved != null) {
             chatWallpaperPath = saved
         }

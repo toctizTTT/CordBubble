@@ -731,6 +731,14 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                             commitAndHotReload(showToast = false)
                         }
                     }
+                } else if (slider.id == R.id.sliderChatBlur) {
+                    val blur = currentThemeState.wallpaper.chatBlurPx
+                    WallpaperEngine.reblurChatWallpaperAsync(this@BubbleCustomizeActivity, blur) {
+                        if (!isFinishing && !isDestroyed) {
+                            applyActiveTheme()
+                            commitAndHotReload(showToast = false)
+                        }
+                    }
                 } else if (hasPendingCommit) {
                     commitAndHotReload(showToast = false)
                 }
@@ -1019,10 +1027,20 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                     }
                 }
                 ImageTarget.LAUNCHER_WALL -> {
-                    val saved = WallpaperEngine.saveLauncherWallpaperFromUri(this, uri, blurPx, syncToChat = syncWall)
+                    val chatBlur = currentThemeState.wallpaper.chatBlurPx
+                    val saved = WallpaperEngine.saveLauncherWallpaperFromUri(
+                        this,
+                        uri,
+                        blurPx,
+                        syncToChat = syncWall,
+                        chatBlurPx = chatBlur
+                    )
                     mainHandler.post {
                         if (isFinishing || isDestroyed) return@post
                         if (saved != null) {
+                            if (syncWall) {
+                                AppPrefs.setPluginEnabled("CustomChatWallpaper", true)
+                            }
                             refreshChatPreviewBitmapAsync()
                             applyActiveTheme()
                             commitAndHotReload(showToast = false)
@@ -1033,7 +1051,8 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                     }
                 }
                 ImageTarget.CHAT_WALL -> {
-                    val saved = AppPrefs.saveChatWallpaperFromUri(this, uri)
+                    val chatBlur = currentThemeState.wallpaper.chatBlurPx
+                    val saved = AppPrefs.saveChatWallpaperFromUri(this, uri, blurPx = chatBlur)
                     mainHandler.post {
                         if (isFinishing || isDestroyed) return@post
                         if (saved != null) {

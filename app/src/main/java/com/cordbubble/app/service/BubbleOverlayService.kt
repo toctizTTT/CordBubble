@@ -96,6 +96,21 @@ class BubbleOverlayService : Service(),
     private var panelCard: LinearLayout? = null
     private var panelHeader: LinearLayout? = null
     private var tvPanelTitle: TextView? = null
+    private var btnPanelRamChip: LinearLayout? = null
+    private var ramChipDot: View? = null
+    private var tvRamChipText: TextView? = null
+    private var ramDetailCard: LinearLayout? = null
+    private var tvRamDetailApp: TextView? = null
+    private var tvRamDetailSub: TextView? = null
+    private var tvRamDetailJs: TextView? = null
+    private var tvRamDetailDevice: TextView? = null
+    private val ramTickRunnable = object : Runnable {
+        override fun run() {
+            if (isDestroyed || !isPanelExpanded || isAwaitingFilePicker) return
+            updatePanelRamHudNow()
+            mainHandler.postDelayed(this, 2_500L)
+        }
+    }
     private var btnPanelPin: ImageButton? = null
     private var btnPanelSidebar: ImageButton? = null
     private var panelProgress: ProgressBar? = null
@@ -194,6 +209,16 @@ class BubbleOverlayService : Service(),
                     expandPanel()
                     webEngine?.armElementInspector()
                     Toast.makeText(themedContext, R.string.msg_inspector_armed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        CordBubbleApp.instance.activeVerifyProvider = { cb ->
+            mainHandler.post {
+                val engine = webEngine
+                if (engine != null && !isDestroyed) {
+                    engine.verifyWebViewState(cb)
+                } else {
+                    cb("")
                 }
             }
         }
@@ -298,6 +323,8 @@ class BubbleOverlayService : Service(),
             activePinnedPopup?.dismiss()
             activePinnedPopup = null
             isAwaitingFilePicker = true
+            mainHandler.removeCallbacks(ramTickRunnable)
+            ramDetailCard?.visibility = View.GONE
             panelView?.let { pView ->
                 pView.animate().cancel()
                 pView.visibility = View.GONE
@@ -492,6 +519,29 @@ class BubbleOverlayService : Service(),
         panelView = pView
         panelCard = pView.findViewById(R.id.panelCard)
         tvPanelTitle = pView.findViewById(R.id.tvPanelTitle)
+        btnPanelRamChip = pView.findViewById(R.id.btnPanelRamChip)
+        ramChipDot = pView.findViewById(R.id.ramChipDot)
+        tvRamChipText = pView.findViewById(R.id.tvRamChipText)
+        ramDetailCard = pView.findViewById(R.id.ramDetailCard)
+        tvRamDetailApp = pView.findViewById(R.id.tvRamDetailApp)
+        tvRamDetailSub = pView.findViewById(R.id.tvRamDetailSub)
+        tvRamDetailJs = pView.findViewById(R.id.tvRamDetailJs)
+        tvRamDetailDevice = pView.findViewById(R.id.tvRamDetailDevice)
+        btnPanelRamChip?.setOnClickListener {
+            val card = ramDetailCard ?: return@setOnClickListener
+            val show = card.visibility != View.VISIBLE
+            card.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) updatePanelRamHudNow()
+        }
+        pView.findViewById<TextView>(R.id.btnRamDetailFlush).setOnClickListener {
+            ramDetailCard?.visibility = View.GONE
+            collapsePanel()
+            webEngine?.forceHibernateNow()
+            Toast.makeText(themedContext, R.string.msg_ram_flushed, Toast.LENGTH_SHORT).show()
+        }
+        pView.findViewById<TextView>(R.id.btnRamDetailClose).setOnClickListener {
+            ramDetailCard?.visibility = View.GONE
+        }
         btnPanelPin = pView.findViewById(R.id.btnPanelPin)
         btnPanelSidebar = pView.findViewById(R.id.btnPanelSidebar)
         panelProgress = pView.findViewById(R.id.panelProgress)
@@ -1356,6 +1406,22 @@ class BubbleOverlayService : Service(),
         }
         panelHeader?.setBackgroundColor(tokens.surface)
         tvPanelTitle?.setTextColor(tokens.textPrimary)
+        btnPanelRamChip?.background = GradientDrawable().apply {
+            setColor(tokens.surfaceElevated)
+            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, arch.chipRadiusDp).toFloat()
+            setStroke(OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 1), tokens.border)
+        }
+        tvRamChipText?.setTextColor(tokens.textPrimary)
+        ramDetailCard?.background = GradientDrawable().apply {
+            setColor(tokens.surface)
+            if (arch.showBorders) {
+                setStroke(OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 1), tokens.border)
+            }
+        }
+        tvRamDetailApp?.setTextColor(tokens.textPrimary)
+        tvRamDetailSub?.setTextColor(tokens.textSecondary)
+        tvRamDetailJs?.setTextColor(tokens.textSecondary)
+        tvRamDetailDevice?.setTextColor(tokens.textSecondary)
         landscapeSideColumn?.setBackgroundColor(tokens.surface)
         landscapeDrawerPane?.setBackgroundColor(tokens.surface)
         tvLandDrawerHeader?.setTextColor(tokens.textMuted)
@@ -1408,9 +1474,54 @@ class BubbleOverlayService : Service(),
 
         renderChannelTabs()
         updatePanelGeometry()
-        webEngine?.applyCoreBootConfigNow()
-        webEngine?.applyCompactCssNow()
-        webEngine?.applyDynamicUiCssNow()
+        btnPanelRamChip?.visibility = if (AppPrefs.showRamChipOnPanel) View.VISIBLE else View.GONE
+        if (!AppPrefs.showRamChipOnPanel) {
+            ramDetailCard?.visibility = View.GONE
+            mainHandler.removeCallbacks(ramTickRunnable)
+        } else if (isPanelExpanded) {
+            mainHandler.removeCallbacks(ramTickRunnable)
+            mainHandler.post(ramTickRunnable)
+        }
+        webEngine?.applyCurrentConfigToWebView()
+    }
+
+    private fun updatePanelRamHudNow() {
+        val engine = webEngine
+        if (engine != null && ramDetailCard?.visibility == View.VISIBLE) {
+            engine.queryJsHeapMb { jsMb ->
+                if (!isDestroyed && isPanelExpanded) renderRamSnapshotToPanel(jsMb)
+            }
+        } else {
+            renderRamSnapshotToPanel(-1)
+        }
+    }
+
+    private fun renderRamSnapshotToPanel(jsHeapMb: Int) {
+        val snap = com.cordbubble.app.core.perf.RamMonitor.sample(this, jsHeapMb)
+        tvRamChipText?.text = "${snap.totalPssMb} MB"
+        val dotColor = when (snap.level) {
+            com.cordbubble.app.core.perf.RamLevel.RED -> android.graphics.Color.parseColor("#E31B1B")
+            com.cordbubble.app.core.perf.RamLevel.YELLOW -> android.graphics.Color.parseColor("#F59E0B")
+            com.cordbubble.app.core.perf.RamLevel.GREEN -> android.graphics.Color.parseColor("#22C55E")
+        }
+        ramChipDot?.backgroundTintList = ColorStateList.valueOf(dotColor)
+
+        if (ramDetailCard?.visibility == View.VISIBLE) {
+            tvRamDetailApp?.text = getString(R.string.ram_detail_app, snap.totalPssMb)
+            tvRamDetailSub?.text = getString(R.string.ram_detail_split, snap.dalvikPssMb, snap.nativeGraphicsPssMb)
+            if (snap.jsHeapMb >= 0) {
+                tvRamDetailJs?.visibility = View.VISIBLE
+                tvRamDetailJs?.text = getString(R.string.ram_detail_js, snap.jsHeapMb)
+            } else {
+                tvRamDetailJs?.visibility = View.GONE
+            }
+            val devLine = getString(R.string.ram_detail_device, snap.usedDeviceGb, snap.totalDeviceGb, snap.availDeviceMb)
+            tvRamDetailDevice?.text = if (snap.lowMemory) {
+                "$devLine\n${getString(R.string.ram_detail_low_warn)}"
+            } else {
+                devLine
+            }
+        }
     }
 
     private fun updatePanelGeometry() {
@@ -1544,9 +1655,16 @@ class BubbleOverlayService : Service(),
         renderUnreadBadge(AppPrefs.styleConfig)
         updateHeaderIconsState()
         checkClipboardImageSuggestion()
+        btnPanelRamChip?.visibility = if (AppPrefs.showRamChipOnPanel) View.VISIBLE else View.GONE
+        mainHandler.removeCallbacks(ramTickRunnable)
+        if (AppPrefs.showRamChipOnPanel) {
+            mainHandler.post(ramTickRunnable)
+        }
     }
 
     private fun collapsePanel() {
+        mainHandler.removeCallbacks(ramTickRunnable)
+        ramDetailCard?.visibility = View.GONE
         activePinnedPopup?.dismiss()
         activePinnedPopup = null
         val pView = panelView ?: return
@@ -1948,6 +2066,7 @@ class BubbleOverlayService : Service(),
         }
         CordBubbleApp.instance.activeDiagnosticsProvider = null
         CordBubbleApp.instance.activeInspectorTrigger = null
+        CordBubbleApp.instance.activeVerifyProvider = null
         if (isAwaitingFilePicker) {
             FilePickerProxyActivity.cancelPendingCallback()
             isAwaitingFilePicker = false

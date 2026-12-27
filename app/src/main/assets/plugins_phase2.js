@@ -1,13 +1,13 @@
 (function () {
     "use strict";
 
-    var core = window.__CordBubbleCore;
+    var core = window.__FloatCordCore || window.__CordBubbleCore;
     if (!core || typeof core.registerPlugin !== "function") return;
     if (window.__cbPhase2Installed) return;
     window.__cbPhase2Installed = true;
 
     function getCfg() {
-        try { return (core.getConfig && core.getConfig()) || window.__CORDBUBBLE_BOOT_CONFIG__ || {}; }
+        try { return (core.getConfig && core.getConfig()) || window.__FLOATCORD_BOOT_CONFIG__ || window.__CORDBUBBLE_BOOT_CONFIG__ || {}; }
         catch (_e) { return {}; }
     }
     function getSettings() {
@@ -92,6 +92,7 @@
         category: "messaging",
         defaultEnabled: true,
         onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Vuốt ngang tin nhắn để trả lời");
             swipeTouchStart = function (e) {
                 if (!e.touches || e.touches.length !== 1) { swipeStart = null; return; }
                 var msg = e.target && e.target.closest ? e.target.closest('[id^="chat-messages-"]') : null;
@@ -123,6 +124,7 @@
                         });
                     }
                     post({ type: "haptic", kind: "tick" });
+                    ctx.bumpHit("Đã vuốt trả lời");
                 } catch (err) { ctx.recordError(err); }
             };
             document.addEventListener("touchstart", swipeTouchStart, { passive: true });
@@ -145,6 +147,7 @@
         category: "messaging",
         defaultEnabled: true,
         onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Chạm đúp tin để sửa hoặc thả emoji");
             dblTapHandler = function (e) {
                 var target = e.target;
                 if (!target || !target.closest || target.closest("button,a,input,textarea,.cb-msg-bar,.cb-tr-btn")) return;
@@ -160,7 +163,7 @@
                     var isSelf = !!(me && meta.userId && String(me.id) === meta.userId);
                     if (isSelf) {
                         var editBtn = msgEl.querySelector('[aria-label*="Edit" i], [aria-label*="Chỉnh sửa" i]');
-                        if (editBtn) { editBtn.click(); post({ type: "haptic", kind: "tick" }); }
+                        if (editBtn) { editBtn.click(); post({ type: "haptic", kind: "tick" }); ctx.bumpHit("Đã chạm đúp sửa tin"); }
                     } else {
                         var emoji = String(getSettings().quickReactEmoji || "👍");
                         var reactBtn = msgEl.querySelector('[aria-label*="Add Reaction" i], [aria-label*="thêm biểu cảm" i]');
@@ -174,6 +177,7 @@
                             copyTextSafe(emoji);
                         }
                         post({ type: "haptic", kind: "tick" });
+                        ctx.bumpHit("Đã chạm đúp thả cảm xúc");
                     }
                 } else {
                     lastTap = { id: meta.messageId, t: now };
@@ -187,21 +191,23 @@
         }
     });
 
-    // 3. QuickMessageToolbar
+    // 3. QuickMessageToolbar (supports BOTH Android touch long-press 520ms AND contextmenu!)
     var msgBarClick = null;
+    var msgBarTouchStart = null, msgBarTouchMove = null, msgBarTouchEnd = null;
+    var msgBarLpTimer = null, msgBarLpStart = null;
     core.registerPlugin({
         id: "QuickMessageToolbar",
         name: "Thanh sao chép nhanh trên tin nhắn",
-        description: "Nút 1 chạm chép chữ, chép văn bản gốc, chép liên kết tin hoặc ID người gửi.",
+        description: "Nhấn giữ tin nhắn để mở nút chép chữ, chép gốc, liên kết tin hoặc ID.",
         category: "messaging",
         defaultEnabled: true,
         styles:
             ".cb-msg-bar{display:inline-flex;gap:4px;margin-top:4px;flex-wrap:wrap;}" +
             ".cb-msg-btn{background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:3px 7px;cursor:pointer;}" +
             ".cb-msg-btn:active{background:#FFFFFF;color:#0A0A0A;}",
-        onMount: function () {
-            msgBarClick = function (e) {
-                var target = e.target;
+        onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Nhấn giữ tin nhắn để hiện thanh chép");
+            function openBarForTarget(target) {
                 if (!target || !target.closest || target.closest("button,a,input,textarea,.cb-msg-bar,.cb-tr-btn")) return;
                 var msgEl = target.closest('[id^="chat-messages-"]');
                 if (!msgEl) return;
@@ -229,17 +235,53 @@
                         ev.stopPropagation();
                         copyTextSafe(act.val);
                         b.textContent = "Đã chép";
+                        ctx.bumpHit("Đã sao chép " + act.label);
                         setTimeout(function () { b.textContent = act.label; }, 900);
                     });
                     bar.appendChild(b);
                 });
                 msgEl.appendChild(bar);
+                ctx.bumpHit("Đã mở thanh thao tác tin nhắn");
+            }
+            msgBarClick = function (e) { openBarForTarget(e.target); };
+            msgBarTouchStart = function (e) {
+                if (!e.touches || e.touches.length !== 1) return;
+                var t = e.target;
+                if (!t || !t.closest || !t.closest('[id^="chat-messages-"]')) return;
+                msgBarLpStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                if (msgBarLpTimer) clearTimeout(msgBarLpTimer);
+                msgBarLpTimer = setTimeout(function () {
+                    msgBarLpTimer = null;
+                    openBarForTarget(t);
+                    post({ type: "haptic", kind: "tick" });
+                }, 520);
+            };
+            msgBarTouchMove = function (e) {
+                if (!msgBarLpTimer || !msgBarLpStart || !e.touches || !e.touches.length) return;
+                if (Math.abs(e.touches[0].clientX - msgBarLpStart.x) > 12 || Math.abs(e.touches[0].clientY - msgBarLpStart.y) > 12) {
+                    clearTimeout(msgBarLpTimer);
+                    msgBarLpTimer = null;
+                }
+            };
+            msgBarTouchEnd = function () {
+                if (msgBarLpTimer) { clearTimeout(msgBarLpTimer); msgBarLpTimer = null; }
             };
             document.addEventListener("contextmenu", msgBarClick, true);
+            document.addEventListener("touchstart", msgBarTouchStart, { passive: true });
+            document.addEventListener("touchmove", msgBarTouchMove, { passive: true });
+            document.addEventListener("touchend", msgBarTouchEnd, { passive: true });
+            document.addEventListener("touchcancel", msgBarTouchEnd, { passive: true });
         },
         onUnmount: function () {
+            if (msgBarLpTimer) { clearTimeout(msgBarLpTimer); msgBarLpTimer = null; }
             if (msgBarClick) document.removeEventListener("contextmenu", msgBarClick, true);
-            msgBarClick = null;
+            if (msgBarTouchStart) document.removeEventListener("touchstart", msgBarTouchStart);
+            if (msgBarTouchMove) document.removeEventListener("touchmove", msgBarTouchMove);
+            if (msgBarTouchEnd) {
+                document.removeEventListener("touchend", msgBarTouchEnd);
+                document.removeEventListener("touchcancel", msgBarTouchEnd);
+            }
+            msgBarClick = null; msgBarTouchStart = null; msgBarTouchMove = null; msgBarTouchEnd = null;
             var bars = document.querySelectorAll(".cb-msg-bar");
             for (var i = 0; i < bars.length; i++) if (bars[i].parentNode) bars[i].parentNode.removeChild(bars[i]);
         }
@@ -253,6 +295,7 @@
         category: "messaging",
         defaultEnabled: true,
         onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Sẵn sàng tự tắt @ON khi trả lời");
             ctx.addDomPass(function () {
                 var toggle = document.querySelector('[class*="mentionButton_"][aria-checked="true"], [class*="replyBar_"] [class*="mentionButton_"]');
                 if (!toggle || toggle.dataset.cbNoMention === "1") return;
@@ -263,14 +306,14 @@
                 }
                 if (toggle.getAttribute("aria-checked") === "true" || /on|bật/i.test(toggle.textContent || "")) {
                     toggle.dataset.cbNoMention = "1";
-                    try { toggle.click(); } catch (_e) {}
+                    try { toggle.click(); ctx.bumpHit("Đã tự tắt nhắc tên khi trả lời"); } catch (_e) {}
                 }
             });
         }
     });
 
-    // 5. SilentTyping
-    var stOrigFetch = null, stOrigXhrOpen = null, stOrigXhrSend = null;
+    // 5. SilentTyping (uses unified fetch interceptor chain — never clobbers NoClientTelemetry!)
+    var stOrigXhrOpen = null, stOrigXhrSend = null;
     core.registerPlugin({
         id: "SilentTyping",
         name: "Ẩn trạng thái đang nhập",
@@ -278,25 +321,29 @@
         category: "privacy",
         defaultEnabled: false,
         onMount: function (ctx) {
+            var blocked = 0;
+            ctx.setStat("ACTIVE", 0, "Đã gắn bộ chặn /typing");
             ctx.hookExport(["startTyping"], function (mod) {
                 if (mod.__cbSilentWrapped) return;
                 mod.__cbSilentWrapped = true;
                 var orig = mod.startTyping;
                 mod.startTyping = function () {
-                    if (getCfg().enabledPlugins && getCfg().enabledPlugins.SilentTyping && !getCfg().safeMode) return;
+                    if (getCfg().enabledPlugins && getCfg().enabledPlugins.SilentTyping && !getCfg().safeMode) {
+                        blocked += 1;
+                        ctx.setStat("ACTIVE", blocked, "Đã chặn " + blocked + " tín hiệu đang nhập");
+                        return;
+                    }
                     return orig && orig.apply(this, arguments);
                 };
             });
-            if (window.fetch && !stOrigFetch) {
-                stOrigFetch = window.fetch.bind(window);
-                window.fetch = function (input, init) {
-                    var url = (typeof input === "string") ? input : (input && input.url ? input.url : "");
-                    if (!getCfg().safeMode && /\/channels\/\d+\/typing/i.test(url)) {
-                        return Promise.resolve(new Response("", { status: 204 }));
-                    }
-                    return stOrigFetch(input, init);
-                };
-            }
+            ctx.addFetchInterceptor(function (url) {
+                if (/\/channels\/\d+\/typing/i.test(url)) {
+                    blocked += 1;
+                    ctx.setStat("ACTIVE", blocked, "Đã chặn " + blocked + " tín hiệu đang nhập");
+                    return Promise.resolve(new Response("", { status: 204 }));
+                }
+                return null;
+            });
             if (window.XMLHttpRequest && !stOrigXhrOpen) {
                 stOrigXhrOpen = XMLHttpRequest.prototype.open;
                 stOrigXhrSend = XMLHttpRequest.prototype.send;
@@ -305,21 +352,26 @@
                     return stOrigXhrOpen.apply(this, arguments);
                 };
                 XMLHttpRequest.prototype.send = function () {
-                    if (this.__cbBlockTyping) return;
+                    if (this.__cbBlockTyping) {
+                        blocked += 1;
+                        ctx.setStat("ACTIVE", blocked, "Đã chặn " + blocked + " tín hiệu đang nhập");
+                        return;
+                    }
                     return stOrigXhrSend.apply(this, arguments);
                 };
             }
         },
-        onUnmount: function () {
-            if (stOrigFetch) { window.fetch = stOrigFetch; stOrigFetch = null; }
+        onUnmount: function (ctx) {
+            ctx.removeFetchInterceptor();
             if (stOrigXhrOpen) { XMLHttpRequest.prototype.open = stOrigXhrOpen; stOrigXhrOpen = null; }
             if (stOrigXhrSend) { XMLHttpRequest.prototype.send = stOrigXhrSend; stOrigXhrSend = null; }
         }
     });
 
-    // 6. SplitLargeMessages (manual confirm per chunk OR attach .txt — zero auto-spam!)
+    // 6. SplitLargeMessages (manual confirm per chunk OR attach .txt — IME-safe!)
     var splitQueue = [];
     var splitListener = null;
+    var splitBeforeInput = null;
     core.registerPlugin({
         id: "SplitLargeMessages",
         name: "Tự tách tin nhắn quá dài",
@@ -329,12 +381,14 @@
         styles:
             ".cb-split-bar{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#141414;border:1px solid #262626;border-radius:6px;margin:4px 8px;font-size:11px;color:#FAFAFA;}" +
             ".cb-split-bar button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:4px 8px;font-size:10.5px;font-weight:700;cursor:pointer;}",
-        onMount: function () {
+        onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Sẵn sàng canh tin vượt 2000 ký tự");
             function showSplitBar(fullText) {
                 var old = document.querySelector(".cb-split-bar");
                 if (old && old.parentNode) old.parentNode.removeChild(old);
                 var form = document.querySelector('form[class*="form_"]');
                 if (!form) return;
+                ctx.bumpHit("Đã mở thanh tách tin dài");
                 var bar = document.createElement("div");
                 bar.className = "cb-split-bar";
                 var info = document.createElement("span");
@@ -406,51 +460,79 @@
                     showSplitBar(txt);
                 }
             };
+            splitBeforeInput = function (e) {
+                if (e.inputType !== "insertParagraph") return;
+                var box = getComposer();
+                if (!box || (e.target !== box && !box.contains(e.target))) return;
+                var txt = (box.innerText || box.textContent || "").trim();
+                if (txt.length > 2000) {
+                    e.preventDefault();
+                    showSplitBar(txt);
+                }
+            };
             document.addEventListener("keydown", splitListener, true);
+            document.addEventListener("beforeinput", splitBeforeInput, true);
         },
         onUnmount: function () {
             if (splitListener) document.removeEventListener("keydown", splitListener, true);
-            splitListener = null;
+            if (splitBeforeInput) document.removeEventListener("beforeinput", splitBeforeInput, true);
+            splitListener = null; splitBeforeInput = null;
             var old = document.querySelector(".cb-split-bar");
             if (old && old.parentNode) old.parentNode.removeChild(old);
         }
     });
 
-    // 7. QuickMacros
-    var macroListener = null;
+    // 7. QuickMacros (supports BOTH keydown AND Android IME input!)
+    var macroListener = null, macroInputListener = null;
     core.registerPlugin({
         id: "QuickMacros",
         name: "Gõ tắt tự bung câu",
         description: "Tự thay thế câu tắt (;dc, /shrug, ;ok) trước khi gửi.",
         category: "messaging",
         defaultEnabled: true,
-        onMount: function () {
+        onMount: function (ctx) {
+            var macrosCount = Object.keys(parseJsonMap(getSettings().quickMacros)).length;
+            ctx.setStat(macrosCount > 0 ? "ACTIVE" : "WAITING", macrosCount, macrosCount > 0 ? ("Đã nạp " + macrosCount + " phím tắt") : "Chưa có câu tắt nào");
+            function tryExpandMacro(box, trailingChar) {
+                var macros = parseJsonMap(getSettings().quickMacros);
+                var txt = (box.textContent || "");
+                var baseTxt = trailingChar && txt.endsWith(trailingChar) ? txt.slice(0, -trailingChar.length) : txt;
+                for (var key in macros) {
+                    if (!key || !Object.prototype.hasOwnProperty.call(macros, key)) continue;
+                    if (baseTxt.endsWith(key)) {
+                        var val = String(macros[key] || "");
+                        try {
+                            var delCount = key.length + (trailingChar && txt.endsWith(trailingChar) ? trailingChar.length : 0);
+                            for (var d = 0; d < delCount; d++) document.execCommand("delete", false, null);
+                            document.execCommand("insertText", false, val + trailingChar);
+                            ctx.bumpHit("Đã bung " + key);
+                        } catch (_e) {}
+                        return true;
+                    }
+                }
+                return false;
+            }
             macroListener = function (e) {
                 if (e.key !== " " && e.key !== "Enter") return;
                 var box = getComposer();
                 if (!box || (e.target !== box && !box.contains(e.target))) return;
-                var macros = parseJsonMap(getSettings().quickMacros);
-                var sel = window.getSelection();
-                if (!sel || !sel.rangeCount) return;
-                var txt = (box.textContent || "");
-                for (var key in macros) {
-                    if (!key || !Object.prototype.hasOwnProperty.call(macros, key)) continue;
-                    if (txt.endsWith(key)) {
-                        var val = String(macros[key] || "");
-                        try {
-                            e.preventDefault();
-                            for (var d = 0; d < key.length; d++) document.execCommand("delete", false, null);
-                            document.execCommand("insertText", false, val + (e.key === " " ? " " : ""));
-                        } catch (_e) {}
-                        return;
-                    }
+                if (tryExpandMacro(box, e.key === " " ? " " : "")) {
+                    e.preventDefault();
                 }
             };
+            macroInputListener = function (e) {
+                if (e.inputType !== "insertText" || e.data !== " ") return;
+                var box = getComposer();
+                if (!box || (e.target !== box && !box.contains(e.target))) return;
+                tryExpandMacro(box, " ");
+            };
             document.addEventListener("keydown", macroListener, true);
+            document.addEventListener("input", macroInputListener, true);
         },
         onUnmount: function () {
             if (macroListener) document.removeEventListener("keydown", macroListener, true);
-            macroListener = null;
+            if (macroInputListener) document.removeEventListener("input", macroInputListener, true);
+            macroListener = null; macroInputListener = null;
         }
     });
 
@@ -467,6 +549,7 @@
             ".cb-ts-row{display:flex;gap:6px;flex-wrap:wrap;}" +
             ".cb-ts-row button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:6px 10px;font-weight:700;font-size:11px;cursor:pointer;}",
         onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Đã gắn nút chọn giờ cạnh ô nhập");
             ctx.registerSlot("message-input-bar", "ts-picker", function () {
                 var btn = document.createElement("button");
                 btn.type = "button";
@@ -539,6 +622,8 @@
             '[class*="messagesWrapper_"] pre{position:relative !important;max-width:100% !important;overflow-x:auto !important;white-space:pre !important;padding-top:26px !important;border:1px solid #262626 !important;border-radius:6px !important;}' +
             ".cb-code-copy{position:absolute;top:4px;right:4px;z-index:5;background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:2px 6px;cursor:pointer;}",
         onMount: function (ctx) {
+            var attached = 0;
+            ctx.setStat("WAITING", 0, "Chưa gặp khung mã trên kênh này");
             ctx.addDomPass(function () {
                 var pres = document.querySelectorAll('[class*="messagesWrapper_"] pre');
                 for (var i = 0; i < pres.length; i++) {
@@ -558,6 +643,8 @@
                         });
                     })(pre, btn);
                     pre.appendChild(btn);
+                    attached += 1;
+                    ctx.setStat("ACTIVE", attached, "Đã gắn nút cho " + attached + " khung mã");
                 }
             });
         },
@@ -622,7 +709,10 @@
         description: "Loại bỏ ?si=, utm_*, fbclid khi dán hoặc mở link.",
         category: "privacy",
         defaultEnabled: true,
-        onMount: ensureUrlPasteHook
+        onMount: function (ctx) {
+            ensureUrlPasteHook();
+            ctx.setStat("ACTIVE", 0, "Sẵn sàng lọc khi dán/mở liên kết");
+        }
     });
 
     // 11. FixMediaLinks
@@ -632,15 +722,19 @@
         description: "Đổi x.com -> fxtwitter, tiktok -> vxtiktok, instagram -> ddinstagram.",
         category: "messaging",
         defaultEnabled: false,
-        onMount: ensureUrlPasteHook
+        onMount: function (ctx) {
+            ensureUrlPasteHook();
+            ctx.setStat("ACTIVE", 0, "Sẵn sàng đổi link khi dán/mở");
+        }
     });
 
-    // 12. EnhancedMediaViewer (Pinch-to-zoom 2 fingers + 1-tap Download)
-    var mediaViewerClick = null;
+    // 12. EnhancedMediaViewer (Touch Double-Tap + Desktop dblclick, Pinch-to-zoom + Save)
+    var mediaViewerClick = null, mediaTouchEnd = null;
+    var lastImgTap = { src: "", t: 0 };
     core.registerPlugin({
         id: "EnhancedMediaViewer",
         name: "Phóng to và tải ảnh 1 chạm",
-        description: "Zoom 2 ngón ngay trong khung chat và lưu ảnh về bộ nhớ.",
+        description: "Chạm đúp ảnh để zoom 2 ngón ngay trong khung chat và lưu ảnh về bộ nhớ.",
         category: "messaging",
         defaultEnabled: true,
         styles:
@@ -649,14 +743,15 @@
             ".cb-mv-top button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:6px 12px;font-weight:700;font-size:12px;}" +
             ".cb-mv-stage{flex:1;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none;}" +
             ".cb-mv-stage img{max-width:100%;max-height:100%;transform-origin:center center;}",
-        onMount: function () {
-            mediaViewerClick = function (ev) {
-                var img = ev.target;
+        onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Chạm đúp ảnh trong chat để phóng to");
+            function openViewerForImg(img) {
                 if (!img || img.tagName !== "IMG") return;
-                if (!img.closest('[class*="messagesWrapper_"]')) return;
+                if (!img.closest('[class*="messagesWrapper_"], [role="log"]')) return;
                 if (img.src.indexOf("/avatars/") >= 0 || img.src.indexOf("/emojis/") >= 0) return;
                 var fullUrl = img.currentSrc || img.src || "";
                 if (fullUrl.indexOf("https://") !== 0) return;
+                ctx.bumpHit("Đã mở trình phóng to ảnh");
                 var wrap = document.createElement("div");
                 wrap.className = "cb-mv-backdrop";
                 var top = document.createElement("div");
@@ -665,7 +760,7 @@
                 btnSave.type = "button";
                 btnSave.textContent = "Tải về";
                 btnSave.addEventListener("click", function () {
-                    post({ type: "save_media", url: fullUrl, fileName: "cordbubble_" + Date.now() + ".png" });
+                    post({ type: "save_media", url: fullUrl, fileName: "floatcord_" + Date.now() + ".png" });
                 });
                 var btnClose = document.createElement("button");
                 btnClose.type = "button";
@@ -707,12 +802,27 @@
                 wrap.appendChild(top);
                 wrap.appendChild(stage);
                 document.body.appendChild(wrap);
+            }
+            mediaViewerClick = function (ev) { openViewerForImg(ev.target); };
+            mediaTouchEnd = function (ev) {
+                var img = ev.target;
+                if (!img || img.tagName !== "IMG") return;
+                var src = img.currentSrc || img.src || "";
+                var now = Date.now();
+                if (lastImgTap.src === src && (now - lastImgTap.t) < 320) {
+                    lastImgTap = { src: "", t: 0 };
+                    openViewerForImg(img);
+                } else {
+                    lastImgTap = { src: src, t: now };
+                }
             };
             document.addEventListener("dblclick", mediaViewerClick, true);
+            document.addEventListener("touchend", mediaTouchEnd, { passive: true });
         },
         onUnmount: function () {
             if (mediaViewerClick) document.removeEventListener("dblclick", mediaViewerClick, true);
-            mediaViewerClick = null;
+            if (mediaTouchEnd) document.removeEventListener("touchend", mediaTouchEnd);
+            mediaViewerClick = null; mediaTouchEnd = null;
             var mv = document.querySelectorAll(".cb-mv-backdrop");
             for (var i = 0; i < mv.length; i++) if (mv[i].parentNode) mv[i].parentNode.removeChild(mv[i]);
         }
@@ -730,12 +840,16 @@
             ".cb-voice-bar{display:inline-flex;gap:4px;margin-top:4px;}" +
             ".cb-voice-btn{background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:3px 7px;cursor:pointer;}",
         onMount: function (ctx) {
+            var count = 0;
+            ctx.setStat("WAITING", 0, "Chưa gặp tin nhắn thoại trên kênh");
             ctx.addDomPass(function () {
                 var audios = document.querySelectorAll('[class*="messagesWrapper_"] audio');
                 for (var i = 0; i < audios.length; i++) {
                     var aud = audios[i];
                     if (aud.dataset.cbVoicePlus === "1" || !aud.parentNode) continue;
                     aud.dataset.cbVoicePlus = "1";
+                    count += 1;
+                    ctx.setStat("ACTIVE", count, "Đã gắn điều khiển cho " + count + " tin thoại");
                     var bar = document.createElement("div");
                     bar.className = "cb-voice-bar";
                     var sIdx = 0;
@@ -791,6 +905,8 @@
             ".cb-tr-btn{margin-left:6px;background:transparent;color:#A1A1AA;border:1px solid #262626;border-radius:3px;font-size:9.5px;font-weight:700;padding:1px 5px;cursor:pointer;}" +
             ".cb-tr-box{margin-top:3px;padding:4px 8px;border-left:2px solid #FFFFFF;background:#141414;color:#FAFAFA;font-size:12px;}",
         onMount: function (ctx) {
+            var attached = 0;
+            ctx.setStat("WAITING", 0, "Đang chờ tin nhắn trên kênh");
             ctx.addDomPass(function () {
                 var items = ctx.queryAll("messageItem");
                 for (var i = 0; i < items.length; i++) {
@@ -819,6 +935,8 @@
                         });
                     })(el, btn, text);
                     header.appendChild(btn);
+                    attached += 1;
+                    ctx.setStat("ACTIVE", attached, "Đã gắn nút Dịch lên " + attached + " tin nhắn");
                 }
             });
         },
@@ -874,6 +992,9 @@
                 disp.subscribe("MESSAGE_UPDATE", logUpdateFn);
                 disp.subscribe("MESSAGE_DELETE", logDelFn);
                 logDisp = disp;
+                ctx.setStat("ACTIVE", 0, "Đang ghi nhớ tin sửa/xóa trong RAM");
+            } else {
+                ctx.setStat("WAITING", 0, "Chưa tìm thấy FluxDispatcher (chỉ đệm DOM)");
             }
             ctx.addDomPass(function () {
                 var items = ctx.queryAll("messageItem");
@@ -911,9 +1032,10 @@
             'html[data-cb-privacy-blur="1"] [class*="messagesWrapper_"] [class*="username_"],' +
             'html[data-cb-privacy-blur="1"] [class*="messagesWrapper_"] img[class*="avatar_"]{filter:blur(7px) !important;transition:filter 120ms ease;}' +
             'html[data-cb-privacy-blur="1"] .cb-peek-clear,html[data-cb-privacy-blur="1"] .cb-peek-clear *{filter:none !important;}',
-        onMount: function () {
+        onMount: function (ctx) {
             var active = getSettings().privacyBlurActive !== false;
             if (document.documentElement) document.documentElement.setAttribute("data-cb-privacy-blur", active ? "1" : "0");
+            ctx.setStat(active ? "ACTIVE" : "WAITING", active ? 1 : 0, active ? "Đang làm mờ (giữ để xem)" : "Đã tắt tạm thời");
             peekDown = function (ev) {
                 var m = ev.target && ev.target.closest ? ev.target.closest('[id^="chat-messages-"]') : null;
                 if (m) m.classList.add("cb-peek-clear");
@@ -952,14 +1074,19 @@
         onMount: function (ctx) {
             ctx.addDomPass(function () {
                 var kws = parseCsv(getSettings().keywords);
-                if (!kws.length) return;
+                if (!kws.length) {
+                    ctx.setStat("WAITING", 0, "Chưa đặt từ khóa nào");
+                    return;
+                }
                 var items = ctx.queryAll("messageItem");
+                var hits = 0;
                 for (var i = 0; i < items.length; i++) {
                     var el = items[i];
                     var txt = getMessageText(el).toLowerCase();
                     if (!txt) continue;
                     var hit = kws.some(function (k) { return txt.indexOf(k) >= 0; });
                     if (hit) {
+                        hits += 1;
                         el.classList.add("cb-kw-hit");
                         var meta = getMessageMeta(el);
                         if (meta.messageId && !seenKeywordIds[meta.messageId]) {
@@ -968,6 +1095,7 @@
                         }
                     }
                 }
+                ctx.setStat("ACTIVE", hits, hits > 0 ? ("Tô sáng " + hits + " tin khớp từ khóa") : ("Đang canh " + kws.length + " từ khóa"));
             });
         },
         onUnmount: function () {
@@ -976,7 +1104,7 @@
         }
     });
 
-    // 18. HideBlockedMessages (plus local Soft-Ignore)
+    // 18. HideBlockedMessages (plus local Soft-Ignore with clean unmount restore)
     core.registerPlugin({
         id: "HideBlockedMessages",
         name: "Ẩn gọn tin nhắn đã chặn",
@@ -985,17 +1113,34 @@
         defaultEnabled: true,
         styles: '[class*="blockedSystemMessage_"],[class*="groupStart_"]:has([class*="blockedSystemMessage_"]){display:none !important;}',
         onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Đang ẩn tin bị chặn");
             ctx.addDomPass(function () {
+                var cssHits = document.querySelectorAll('[class*="blockedSystemMessage_"]').length;
                 var ignore = parseCsv(getSettings().softIgnoreList);
-                if (!ignore.length) return;
-                var items = ctx.queryAll("messageItem");
-                for (var i = 0; i < items.length; i++) {
-                    var meta = getMessageMeta(items[i]);
-                    var nameLow = (meta.author || "").toLowerCase();
-                    var hide = ignore.some(function (x) { return x === meta.userId || (nameLow && nameLow.indexOf(x) >= 0); });
-                    if (hide) items[i].style.display = "none";
+                var softHits = 0;
+                if (ignore.length) {
+                    var items = ctx.queryAll("messageItem");
+                    for (var i = 0; i < items.length; i++) {
+                        var meta = getMessageMeta(items[i]);
+                        var nameLow = (meta.author || "").toLowerCase();
+                        var hide = ignore.some(function (x) { return x === meta.userId || (nameLow && nameLow.indexOf(x) >= 0); });
+                        if (hide) {
+                            items[i].style.display = "none";
+                            items[i].dataset.cbSoftHidden = "1";
+                            softHits += 1;
+                        }
+                    }
                 }
+                var total = cssHits + softHits;
+                ctx.setStat("ACTIVE", total, total > 0 ? ("Đã ẩn " + total + " tin nhắn") : "CSS đang chạy (chưa gặp tin bị chặn)");
             });
+        },
+        onUnmount: function () {
+            var hidden = document.querySelectorAll('[data-cb-soft-hidden="1"]');
+            for (var i = 0; i < hidden.length; i++) {
+                hidden[i].style.display = "";
+                hidden[i].removeAttribute("data-cb-soft-hidden");
+            }
         }
     });
 
@@ -1011,9 +1156,10 @@
             'html[data-cb-readonly-lock="1"] [aria-label*="Call" i],' +
             'html[data-cb-readonly-lock="1"] [aria-label*="Gọi" i],' +
             'html[data-cb-readonly-lock="1"] [class*="attachButton_"]{pointer-events:none !important;opacity:0.35 !important;}',
-        onMount: function () {
+        onMount: function (ctx) {
             var active = getSettings().readOnlyLockActive !== false;
             if (document.documentElement) document.documentElement.setAttribute("data-cb-readonly-lock", active ? "1" : "0");
+            ctx.setStat(active ? "ACTIVE" : "WAITING", active ? 1 : 0, active ? "Đang khóa ô nhập & nút gọi" : "Đã mở khóa tạm thời");
         },
         onConfigChange: function () {
             var active = !!getSettings().readOnlyLockActive;
@@ -1024,7 +1170,7 @@
         }
     });
 
-    // 20. LocalNicknames
+    // 20. LocalNicknames (restores original usernames on unmount!)
     core.registerPlugin({
         id: "LocalNicknames",
         name: "Biệt danh hiển thị trên máy",
@@ -1035,8 +1181,12 @@
             ctx.addDomPass(function () {
                 var nicks = parseJsonMap(getSettings().localNicknames);
                 var keys = Object.keys(nicks);
-                if (!keys.length) return;
+                if (!keys.length) {
+                    ctx.setStat("WAITING", 0, "Chưa đặt biệt danh nào");
+                    return;
+                }
                 var items = ctx.queryAll("messageItem");
+                var applied = 0;
                 for (var i = 0; i < items.length; i++) {
                     var authorEl = items[i].querySelector('[class*="username_"]');
                     if (!authorEl) continue;
@@ -1047,13 +1197,24 @@
                         authorEl.dataset.cbOrigName = orig;
                         authorEl.textContent = String(mapped);
                         authorEl.title = orig;
+                        applied += 1;
+                    } else if (mapped) {
+                        applied += 1;
                     }
                 }
+                ctx.setStat("ACTIVE", applied, applied > 0 ? ("Đã đổi " + applied + " tên hiển thị") : ("Đang chờ khớp " + keys.length + " biệt danh"));
             });
+        },
+        onUnmount: function () {
+            var els = document.querySelectorAll("[data-cb-orig-name]");
+            for (var i = 0; i < els.length; i++) {
+                els[i].textContent = els[i].dataset.cbOrigName;
+                els[i].removeAttribute("data-cb-orig-name");
+            }
         }
     });
 
-    // 21. CustomTimestamps
+    // 21. CustomTimestamps (restores original timestamps on unmount!)
     core.registerPlugin({
         id: "CustomTimestamps",
         name: "Định dạng giờ 24h hoặc tương đối",
@@ -1065,10 +1226,12 @@
                 var mode = String(getSettings().timestampMode || "24h");
                 var times = document.querySelectorAll('[class*="messagesWrapper_"] time[datetime]');
                 var now = Date.now();
+                var changed = 0;
                 for (var i = 0; i < times.length; i++) {
                     var tEl = times[i];
                     var dt = new Date(tEl.getAttribute("datetime") || "");
                     if (isNaN(dt.getTime())) continue;
+                    if (!tEl.dataset.cbOrigTime) tEl.dataset.cbOrigTime = tEl.textContent || "";
                     var out;
                     if (mode === "relative") {
                         var mins = Math.max(0, Math.floor((now - dt.getTime()) / 60000));
@@ -1081,8 +1244,17 @@
                         out = hh + ":" + mm + " " + dd + "/" + mo;
                     }
                     if (tEl.textContent !== out) tEl.textContent = out;
+                    changed += 1;
                 }
+                ctx.setStat(changed > 0 ? "ACTIVE" : "WAITING", changed, changed > 0 ? ("Đã định dạng " + changed + " nhãn giờ") : "Đang chờ nhãn giờ tin nhắn");
             });
+        },
+        onUnmount: function () {
+            var ts = document.querySelectorAll("[data-cb-orig-time]");
+            for (var i = 0; i < ts.length; i++) {
+                ts[i].textContent = ts[i].dataset.cbOrigTime;
+                ts[i].removeAttribute("data-cb-orig-time");
+            }
         }
     });
 
@@ -1106,11 +1278,13 @@
         defaultEnabled: true,
         styles: ".cb-created-tag{margin-left:5px;color:#8E8E93;font-size:9.5px;font-weight:500;}",
         onMount: function (ctx) {
+            var count = 0;
+            ctx.setStat("WAITING", 0, "Đang chờ tiêu đề tin nhắn có ID");
             ctx.addDomPass(function () {
                 var headers = ctx.queryAll("messageHeader");
                 for (var i = 0; i < headers.length; i++) {
                     var h = headers[i];
-                    if (h.querySelector(".cb-created-tag")) continue;
+                    if (h.querySelector(".cb-created-tag")) { count += 1; continue; }
                     var item = h.closest('[id^="chat-messages-"]');
                     var meta = getMessageMeta(item);
                     var dateStr = snowflakeToDateStr(meta.userId);
@@ -1119,7 +1293,9 @@
                     tag.className = "cb-created-tag";
                     tag.textContent = dateStr;
                     h.appendChild(tag);
+                    count += 1;
                 }
+                if (count > 0) ctx.setStat("ACTIVE", count, "Đã gắn " + count + " nhãn ngày lập tài khoản");
             });
         },
         onUnmount: function () {
@@ -1128,22 +1304,18 @@
         }
     });
 
-    // 23. CustomChatWallpaper (same-origin URL, lives strictly inside fc-layer-4-plugins!)
-    function applyWallpaperStyle() {
+    // 23. CustomChatWallpaper (renders cleanly via opaque root layer in fc-layer-3-layout — zero fixed ::before bug!)
+    function refreshWallpaperStat(ctx) {
         var s = getSettings();
         var wallUrl = s.chatWallpaperUrl || "";
-        var dim = Math.max(0, Math.min(85, Number(s.wallpaperDimPercent || 60))) / 100;
-        var blur = Math.max(0, Math.min(16, Number(s.wallpaperBlurPx || 2)));
-        var setExtra = core.styles && core.styles.setPluginExtraCss;
-        if (!setExtra) return;
-        if (!wallUrl || getCfg().safeMode || !(getCfg().enabledPlugins || {}).CustomChatWallpaper) {
-            setExtra("wallpaper", "");
-            return;
+        // Remove any legacy extra CSS rule so it can never conflict with fc-layer-3-layout
+        if (core.styles && core.styles.setPluginExtraCss) core.styles.setPluginExtraCss("wallpaper", "");
+        if (!ctx || !ctx.setStat) return;
+        if (!wallUrl) {
+            ctx.setStat("WAITING", 0, "Chưa chọn ảnh nền chat");
+        } else {
+            ctx.setStat("ACTIVE", 1, "Đã gắn ảnh nền (tối " + (s.wallpaperDimPercent || 0) + "%, mờ " + (s.wallpaperBlurPx || 0) + "px)");
         }
-        var css =
-            '[class*="messagesWrapper_"]::before{content:"";position:fixed;inset:0;z-index:0;background-image:url("' + wallUrl + '");background-size:cover;background-position:center;filter:blur(' + blur + 'px);opacity:' + (1 - dim).toFixed(2) + ';pointer-events:none;}' +
-            '[class*="messagesWrapper_"] [class*="scroller_"]{position:relative;z-index:1;background:transparent !important;}';
-        setExtra("wallpaper", css);
     }
     core.registerPlugin({
         id: "CustomChatWallpaper",
@@ -1151,23 +1323,27 @@
         description: "Chọn ảnh nền kèm độ tối và độ mờ nhẹ.",
         category: "ui",
         defaultEnabled: false,
-        onMount: applyWallpaperStyle,
-        onConfigChange: applyWallpaperStyle,
+        onMount: refreshWallpaperStat,
+        onConfigChange: function () {
+            if (core.styles && core.styles.setPluginExtraCss) core.styles.setPluginExtraCss("wallpaper", "");
+        },
         onUnmount: function () {
             if (core.styles && core.styles.setPluginExtraCss) core.styles.setPluginExtraCss("wallpaper", "");
         }
     });
 
     // 24. DynamicSystemTheme (strictly inside fc-layer-4-plugins!)
-    function applyDynamicAccent() {
+    function applyDynamicAccent(ctx) {
         var hex = getSettings().dynamicAccentHex || "";
         var setExtra = core.styles && core.styles.setPluginExtraCss;
         if (!setExtra) return;
         if (!hex || getCfg().safeMode || !(getCfg().enabledPlugins || {}).DynamicSystemTheme) {
             setExtra("dyn-theme", "");
+            if (ctx && ctx.setStat) ctx.setStat("WAITING", 0, "Chưa có màu nhấn từ hệ thống");
             return;
         }
         setExtra("dyn-theme", ":root{--fc-accent:" + hex + " !important;--cb-accent:" + hex + " !important;}[class*=\"channelTextArea_\"]:focus-within{outline:1.5px solid " + hex + " !important;}");
+        if (ctx && ctx.setStat) ctx.setStat("ACTIVE", 1, "Đang đồng bộ màu nhấn " + hex);
     }
     core.registerPlugin({
         id: "DynamicSystemTheme",
@@ -1176,14 +1352,14 @@
         category: "ui",
         defaultEnabled: false,
         onMount: applyDynamicAccent,
-        onConfigChange: applyDynamicAccent,
+        onConfigChange: function () { applyDynamicAccent(null); },
         onUnmount: function () {
             if (core.styles && core.styles.setPluginExtraCss) core.styles.setPluginExtraCss("dyn-theme", "");
         }
     });
 
     // 25. TypographyControl (strictly inside fc-layer-4-plugins!)
-    function applyTypography() {
+    function applyTypography(ctx) {
         var s = getSettings();
         var t = getCfg().tokens || {};
         var famKey = String(s.fontFamily || t.fontFamily || "system");
@@ -1203,6 +1379,7 @@
             '[class*="messageContent_"],[class*="markup_"],[class*="slateTextArea_"]{font-family:' + stack + ' !important;}' +
             '[class*="channelTextArea_"],[class*="scrollableContainer_"],[class*="embedFull_"],[class*="imageWrapper_"]{border-radius:' + rad + 'px !important;}'
         );
+        if (ctx && ctx.setStat) ctx.setStat("ACTIVE", 1, "Font: " + famKey + " • Bo: " + rad + "px");
     }
     core.registerPlugin({
         id: "TypographyControl",
@@ -1211,7 +1388,7 @@
         category: "ui",
         defaultEnabled: true,
         onMount: applyTypography,
-        onConfigChange: applyTypography,
+        onConfigChange: function () { applyTypography(null); },
         onUnmount: function () {
             if (core.styles && core.styles.setPluginExtraCss) core.styles.setPluginExtraCss("typography", "");
         }
@@ -1242,6 +1419,7 @@
                 } catch (_e) {}
                 return JSON.stringify(out);
             };
+            ctx.setStat("ACTIVE", 0, "Sẵn sàng liệt kê kênh DM/ghim");
         },
         onUnmount: function () { try { delete window.__cbListCachedChannels; } catch (_e) {} }
     });
@@ -1253,7 +1431,8 @@
         description: "Dán nhanh ảnh từ bộ nhớ tạm khi bấm nút gợi ý.",
         category: "utility",
         defaultEnabled: true,
-        onMount: function () {
+        onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Sẵn sàng dán ảnh từ khay nhớ tạm");
             window.__cbPasteBase64Image = function (b64, mime, fileName) {
                 try {
                     var bin = atob(String(b64 || ""));
@@ -1266,6 +1445,7 @@
                     if (!box) return false;
                     box.focus();
                     box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+                    ctx.bumpHit("Đã dán ảnh chụp");
                     return true;
                 } catch (_e) { return false; }
             };
@@ -1281,6 +1461,7 @@
         category: "utility",
         defaultEnabled: true,
         onMount: function (ctx) {
+            ctx.setStat("ACTIVE", 0, "Sẵn sàng xuất các tin đang hiển thị");
             window.__cbExportChannelMessages = function (fmt) {
                 var items = ctx.queryAll("messageItem");
                 var lines = [];
@@ -1296,19 +1477,10 @@
                     if (isMd) lines.push("**" + (author || "...") + "**" + (t ? " (" + t + ")" : "") + ": " + txt);
                     else lines.push("[" + (t || "--") + "] " + (author || "...") + ": " + txt);
                 }
+                ctx.setStat("ACTIVE", lines.length, "Đã xuất " + lines.length + " dòng tin nhắn");
                 return JSON.stringify({ title: title, format: isMd ? "md" : "txt", content: lines.join("\n") });
             };
         },
         onUnmount: function () { try { delete window.__cbExportChannelMessages; } catch (_e) {} }
-    });
-
-    // 29. ConfigBackupRestore (managed natively via SAF in PluginManagerActivity)
-    core.registerPlugin({
-        id: "ConfigBackupRestore",
-        name: "Sao lưu và khôi phục cài đặt",
-        description: "Xuất/nhập toàn bộ cấu hình và tiện ích ra 1 tệp JSON.",
-        category: "utility",
-        defaultEnabled: true,
-        onMount: function () {}
     });
 })();

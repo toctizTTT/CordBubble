@@ -148,8 +148,8 @@
         if (isFrozen) {
             docEl.classList.add(FROZEN_CLASS);
             stopHeartbeat();
-            if (window.__CordBubbleCore && typeof window.__CordBubbleCore.setFrozen === "function") {
-                try { window.__CordBubbleCore.setFrozen(true); } catch (_e) {}
+            if ((window.__FloatCordCore || window.__CordBubbleCore) && typeof (window.__FloatCordCore || window.__CordBubbleCore).setFrozen === "function") {
+                try { (window.__FloatCordCore || window.__CordBubbleCore).setFrozen(true); } catch (_e) {}
             }
             var mediaEls = document.querySelectorAll("video, audio");
             for (var i = 0; i < mediaEls.length; i++) {
@@ -171,8 +171,8 @@
                 } catch (_e) {}
             }
             flushRafQueue();
-            if (window.__CordBubbleCore && typeof window.__CordBubbleCore.setFrozen === "function") {
-                try { window.__CordBubbleCore.setFrozen(false); } catch (_e) {}
+            if ((window.__FloatCordCore || window.__CordBubbleCore) && typeof (window.__FloatCordCore || window.__CordBubbleCore).setFrozen === "function") {
+                try { (window.__FloatCordCore || window.__CordBubbleCore).setFrozen(false); } catch (_e) {}
             }
             startHeartbeat();
             parseAndSendUnread();
@@ -400,6 +400,7 @@
             }
             return;
         }
+        window.__FC_PENDING_COMPACT_CSS__ = { enabled: !!enabled, text: text };
         upsertStyleTag(COMPACT_STYLE_ID, !!enabled, text);
     };
 
@@ -410,6 +411,7 @@
             core.styles.setLayer("fc-layer-3-layout", !!enabled, text);
             return;
         }
+        window.__FC_PENDING_DYNAMIC_CSS__ = { enabled: !!enabled, text: text };
         upsertStyleTag(DYNAMIC_UI_STYLE_ID, !!enabled, text);
     };
 
@@ -424,6 +426,7 @@
                 return true;
             } catch (_e) {}
         }
+        window.__FC_PENDING_BOOT_CONFIG__ = cfg;
         return false;
     };
 

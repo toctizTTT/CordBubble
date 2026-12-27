@@ -26,6 +26,15 @@ class SettingsActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener 
     private lateinit var binding: ActivitySettingsBinding
     private var availableUpdate: AppUpdateManager.UpdateInfo? = null
     private var pendingInstallApk: File? = null
+    private var lastVerifiedJsHeapMb: Int = -1
+    private val ramHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val ramTickRunnable = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            renderLiveRamCard()
+            ramHandler.postDelayed(this, 2_500L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,9 +93,20 @@ class SettingsActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener 
             AppPrefs.autoHibernateOnLowMemory = checked
         }
 
+        binding.switchShowRamChip.isChecked = AppPrefs.showRamChipOnPanel
+        binding.switchShowRamChip.setOnCheckedChangeListener { _, checked ->
+            AppPrefs.showRamChipOnPanel = checked
+            CordBubbleApp.instance.notifyStyleChanged()
+        }
+
         binding.btnFlushRam.setOnClickListener {
             BubbleOverlayService.flushRam(this)
             Toast.makeText(this, R.string.msg_ram_flushed, Toast.LENGTH_SHORT).show()
+            ramHandler.postDelayed({ if (!isFinishing && !isDestroyed) renderLiveRamCard() }, 500L)
+        }
+
+        binding.btnSettingsVerifyWebView.setOnClickListener {
+            showWebViewVerifyDialog()
         }
 
         when (AppPrefs.tabBarMode) {
@@ -220,12 +240,20 @@ class SettingsActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener 
     }
 
     override fun onDestroy() {
+        ramHandler.removeCallbacksAndMessages(null)
         CordBubbleApp.instance.unregisterStyleListener(this)
         super.onDestroy()
     }
 
+    override fun onPause() {
+        ramHandler.removeCallbacks(ramTickRunnable)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        ramHandler.removeCallbacks(ramTickRunnable)
+        ramHandler.post(ramTickRunnable)
         val waitingApk = pendingInstallApk
         if (waitingApk != null && waitingApk.exists() &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -235,6 +263,77 @@ class SettingsActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener 
             if (!AppUpdateManager.installApk(this, waitingApk)) {
                 Toast.makeText(this, R.string.update_err_install, Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private fun renderLiveRamCard() {
+        val snap = com.cordbubble.app.core.perf.RamMonitor.sample(this, lastVerifiedJsHeapMb)
+        binding.tvSettingsRamApp.text = getString(R.string.ram_detail_app, snap.totalPssMb)
+        binding.tvSettingsRamSplit.text = getString(R.string.ram_detail_split, snap.dalvikPssMb, snap.nativeGraphicsPssMb)
+        if (snap.jsHeapMb >= 0) {
+            binding.tvSettingsRamJs.visibility = View.VISIBLE
+            binding.tvSettingsRamJs.text = getString(R.string.ram_detail_js, snap.jsHeapMb)
+        } else {
+            binding.tvSettingsRamJs.visibility = View.GONE
+        }
+        val devStr = getString(R.string.ram_detail_device, snap.usedDeviceGb, snap.totalDeviceGb, snap.availDeviceMb)
+        binding.tvSettingsRamDevice.text = if (snap.lowMemory) {
+            "$devStr · ${getString(R.string.ram_detail_low_warn)}"
+        } else {
+            devStr
+        }
+        binding.ramDeviceProgress.progress = snap.usedDevicePercent
+        val tint = when (snap.level) {
+            com.cordbubble.app.core.perf.RamLevel.RED -> android.graphics.Color.parseColor("#E31B1B")
+            com.cordbubble.app.core.perf.RamLevel.YELLOW -> android.graphics.Color.parseColor("#F59E0B")
+            com.cordbubble.app.core.perf.RamLevel.GREEN -> android.graphics.Color.parseColor("#22C55E")
+        }
+        binding.ramDeviceProgress.progressTintList = android.content.res.ColorStateList.valueOf(tint)
+    }
+
+    private fun showWebViewVerifyDialog() {
+        if (!CordBubbleApp.instance.isOverlayServiceRunning) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.verify_dialog_title)
+                .setMessage(R.string.diag_not_running)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        CordBubbleApp.instance.requestWebViewVerify { raw ->
+            if (isFinishing || isDestroyed) return@requestWebViewVerify
+            val msg = try {
+                val obj = org.json.JSONObject(raw)
+                val err = obj.optString("error", "")
+                if (err.isNotBlank()) {
+                    err
+                } else {
+                    val heap = obj.optInt("jsHeapMb", -1)
+                    if (heap >= 0) {
+                        lastVerifiedJsHeapMb = heap
+                        renderLiveRamCard()
+                    }
+                    buildString {
+                        appendLine("Ảnh nền: ${if (obj.optBoolean("wallEnabled")) "Bật" else "Tắt"} (${obj.optString("wallFetchStatus", "none")}, ${obj.optInt("wallBytes", 0)} byte)")
+                        appendLine("Bị lớp con che nền: ${if (obj.optBoolean("blockedWallByChild")) "CÓ (LỖI)" else "Không"}")
+                        appendLine("Họa tiết: ${obj.optString("pattern", "NONE")}")
+                        appendLine("Biến --background-base-lower: ${obj.optString("bgBaseLowerVar", "-")}")
+                        appendLine("Biến --background-primary: ${obj.optString("bgPrimaryVar", "-")}")
+                        appendLine("Nền chat_: ${obj.optJSONObject("chat")?.optString("bgColor", "-") ?: "-"}")
+                        appendLine("Nền messagesWrapper_: ${obj.optJSONObject("messagesWrapper")?.optString("bgColor", "-") ?: "-"}")
+                        appendLine("Nền scroller_: ${obj.optJSONObject("scroller")?.optString("bgColor", "-") ?: "-"}")
+                        if (heap >= 0) appendLine("JS Heap trang Discord: $heap MB")
+                        append("Phông chữ tin nhắn: ${obj.optString("fontFamily", "-").take(40)}")
+                    }
+                }
+            } catch (_: Exception) {
+                raw.ifBlank { getString(R.string.diag_not_running) }
+            }
+            AlertDialog.Builder(this)
+                .setTitle(R.string.verify_dialog_title)
+                .setMessage(msg)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
         }
     }
 

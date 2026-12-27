@@ -17,6 +17,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.cordbubble.app.CordBubbleApp
@@ -64,6 +66,8 @@ class DiscordWebEngine(
         Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     }
     private val nativeTelemetryBlockedCount = AtomicInteger(0)
+    private val verifyCallbacks = java.util.concurrent.ConcurrentHashMap<String, (String) -> Unit>()
+    private val verifySeq = AtomicInteger(0)
     @Volatile
     private var lastCoreDiagJson: String? = null
 
@@ -105,32 +109,14 @@ class DiscordWebEngine(
         WebViewSessionHelper.applyPersistentSettings(themedContext, wv)
 
         installSecureBridge(wv)
+        installServiceWorkerInterceptor(themedContext)
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
-                val uri = request?.url ?: return null
-                // Same-origin local asset server (bypasses CSP img-src/font-src cleanly, 0 Base64 IPC!)
-                val path = uri.path.orEmpty()
-                if (path.startsWith("/__fc_local__/")) {
-                    return serveLocalAsset(path)
-                }
-                if (!AppPrefs.isSafeModeEnabled && AppPrefs.getEnabledPluginsMap()["NoClientTelemetry"] != false) {
-                    if (isBlockedTelemetryRequest(uri)) {
-                        nativeTelemetryBlockedCount.incrementAndGet()
-                        return WebResourceResponse(
-                            "text/plain",
-                            "utf-8",
-                            204,
-                            "No Content",
-                            mapOf("Cache-Control" to "no-store"),
-                            ByteArrayInputStream(ByteArray(0))
-                        )
-                    }
-                }
-                return null
+                return interceptWebRequest(themedContext, request, nativeTelemetryBlockedCount)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -239,52 +225,21 @@ class DiscordWebEngine(
         }
     }
 
-    private fun serveLocalAsset(path: String): WebResourceResponse {
-        val filesDir = themedContext.filesDir
-        val fileAndMime: Pair<java.io.File?, String> = when (path) {
-            "/__fc_local__/chat_wallpaper.jpg" ->
-                com.cordbubble.app.core.theme.WallpaperEngine.getChatWallpaperFile(filesDir) to "image/jpeg"
-            "/__fc_local__/custom_font.ttf" ->
-                com.cordbubble.app.core.theme.FontEngine.getCustomFontFile(filesDir)
-                    ?.takeIf { it.name.endsWith(".ttf", ignoreCase = true) } to "font/ttf"
-            "/__fc_local__/custom_font.otf" ->
-                com.cordbubble.app.core.theme.FontEngine.getCustomFontFile(filesDir)
-                    ?.takeIf { it.name.endsWith(".otf", ignoreCase = true) } to "font/otf"
-            else -> null to "text/plain"
-        }
-        val file = fileAndMime.first
-        if (file == null || !file.exists() || !file.isFile) {
-            return WebResourceResponse(
-                "text/plain",
-                "UTF-8",
-                404,
-                "Not Found",
-                emptyMap(),
-                ByteArrayInputStream(ByteArray(0))
-            )
-        }
-        return try {
-            val headers = mapOf(
-                "Cache-Control" to "public, max-age=31536000, immutable",
-                "Access-Control-Allow-Origin" to "https://discord.com"
-            )
-            WebResourceResponse(
-                fileAndMime.second,
-                null,
-                200,
-                "OK",
-                headers,
-                java.io.FileInputStream(file)
+    private fun installServiceWorkerInterceptor(context: Context) {
+        if (serviceWorkerHookInstalled.get()) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) return
+        if (!serviceWorkerHookInstalled.compareAndSet(false, true)) return
+        try {
+            val appCtx = context.applicationContext
+            ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                object : ServiceWorkerClientCompat() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                        return interceptWebRequest(appCtx, request, sharedNativeTelemetryBlocked)
+                    }
+                }
             )
         } catch (_: Exception) {
-            WebResourceResponse(
-                "text/plain",
-                "UTF-8",
-                404,
-                "Not Found",
-                emptyMap(),
-                ByteArrayInputStream(ByteArray(0))
-            )
+            serviceWorkerHookInstalled.set(false)
         }
     }
 
@@ -458,7 +413,7 @@ class DiscordWebEngine(
                         val reason = obj.optString("reason", "")
                         val diagObj = obj.optJSONObject("diagnostics")
                         if (diagObj != null) {
-                            diagObj.put("nativeTelemetryBlocked", nativeTelemetryBlockedCount.get())
+                            diagObj.put("nativeTelemetryBlocked", totalNativeTelemetryBlocked())
                             lastCoreDiagJson = diagObj.toString()
                         }
                         if (reason == "auto_error_threshold" || reason == "watchdog_unmounted") {
@@ -477,6 +432,11 @@ class DiscordWebEngine(
                                 listener.onSafeModeAutoTriggered(reason)
                             }
                         }
+                    }
+                    "core_verify" -> {
+                        val reqId = obj.optString("reqId", "")
+                        val report = obj.optJSONObject("report")?.toString() ?: obj.optString("report", "{}")
+                        verifyCallbacks.remove(reqId)?.invoke(report)
                     }
                 }
             } catch (_: Exception) {
@@ -721,6 +681,56 @@ class DiscordWebEngine(
         }
     }
 
+    fun applyCurrentConfigToWebView() {
+        if (isHibernated) return
+        applyCoreBootConfigNow()
+        applyCompactCssNow()
+        applyDynamicUiCssNow()
+    }
+
+    private fun totalNativeTelemetryBlocked(): Int =
+        nativeTelemetryBlockedCount.get() + sharedNativeTelemetryBlocked.get()
+
+    fun queryJsHeapMb(callback: (Int) -> Unit) {
+        if (isHibernated) {
+            callback(-1)
+            return
+        }
+        try {
+            webView.evaluateJavascript(
+                "(window.performance && performance.memory && performance.memory.usedJSHeapSize) ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1;"
+            ) { raw ->
+                val v = raw?.trim()?.toIntOrNull() ?: -1
+                callback(if (v >= 0) v else -1)
+            }
+        } catch (_: Exception) {
+            callback(-1)
+        }
+    }
+
+    fun verifyWebViewState(callback: (String) -> Unit) {
+        if (isHibernated) {
+            callback(JSONObject().apply {
+                put("error", "WebView đang tạm ngủ đông.")
+            }.toString())
+            return
+        }
+        val reqId = "vr_${verifySeq.incrementAndGet()}"
+        verifyCallbacks[reqId] = callback
+        mainHandler.postDelayed({
+            verifyCallbacks.remove(reqId)?.let { cb ->
+                cb(JSONObject().apply {
+                    put("error", "Hết thời gian chờ phản hồi từ trang Discord.")
+                }.toString())
+            }
+        }, 5000L)
+        val escaped = JSONObject.quote(reqId)
+        webView.evaluateJavascript(
+            "if (window.__FloatCordCore && window.__FloatCordCore.verifyState) { window.__FloatCordCore.verifyState($escaped); } else { window.CordBubbleBridge && window.CordBubbleBridge.postMessage(JSON.stringify({type:'core_verify',reqId:$escaped,report:{error:'Lõi FloatCord chưa sẵn sàng'}})); }",
+            null
+        )
+    }
+
     fun queryCoreDiagnostics(callback: (String) -> Unit) {
         if (isHibernated) {
             callback(
@@ -728,7 +738,7 @@ class DiscordWebEngine(
                     put("schemaVersion", com.cordbubble.app.config.DiscordUiConfig.SCHEMA_VERSION)
                     put("safeMode", AppPrefs.isSafeModeEnabled)
                     put("patcherEnabled", AppPrefs.discordUiConfig.patcherEnabled)
-                    put("nativeTelemetryBlocked", nativeTelemetryBlockedCount.get())
+                    put("nativeTelemetryBlocked", totalNativeTelemetryBlocked())
                     put("state", "hibernated")
                     lastCoreDiagJson?.let { put("lastSnapshot", it) }
                 }.toString()
@@ -736,7 +746,7 @@ class DiscordWebEngine(
             return
         }
         webView.evaluateJavascript(
-            "window.__CordBubbleCore && window.__CordBubbleCore.getDiagnosticsJson ? window.__CordBubbleCore.getDiagnosticsJson() : null;"
+            "window.__FloatCordCore && window.__FloatCordCore.getDiagnosticsJson ? window.__FloatCordCore.getDiagnosticsJson() : null;"
         ) { rawResult ->
             val merged = try {
                 val base = if (!rawResult.isNullOrBlank() && rawResult != "null") {
@@ -750,7 +760,7 @@ class DiscordWebEngine(
                         put("cspMode", "not-loaded")
                     }
                 }
-                base.put("nativeTelemetryBlocked", nativeTelemetryBlockedCount.get())
+                base.put("nativeTelemetryBlocked", totalNativeTelemetryBlocked())
                 lastCoreDiagJson = base.toString()
                 base.toString()
             } catch (_: Exception) {
@@ -883,6 +893,85 @@ class DiscordWebEngine(
         private const val BRIDGE_OBJECT_NAME = "CordBubbleBridge"
         private const val HIBERNATE_DELAY_MS = 45_000L
         private const val SESSION_HINT_DELAY_MS = 3_500L
+        private val serviceWorkerHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val sharedNativeTelemetryBlocked = AtomicInteger(0)
+
+        private fun interceptWebRequest(
+            context: Context,
+            request: WebResourceRequest?,
+            blockedCounter: AtomicInteger
+        ): WebResourceResponse? {
+            val uri = request?.url ?: return null
+            val path = uri.path.orEmpty()
+            val host = uri.host.orEmpty().lowercase()
+            if (path.startsWith("/__fc_local__/") && (host == "discord.com" || host.endsWith(".discord.com"))) {
+                return serveLocalAssetStatic(context.filesDir, path)
+            }
+            if (!AppPrefs.isSafeModeEnabled && AppPrefs.getEnabledPluginsMap()["NoClientTelemetry"] != false) {
+                if (isBlockedTelemetryRequest(uri)) {
+                    blockedCounter.incrementAndGet()
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        204,
+                        "No Content",
+                        mapOf("Cache-Control" to "no-store"),
+                        ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+            }
+            return null
+        }
+
+        private fun serveLocalAssetStatic(filesDir: java.io.File, path: String): WebResourceResponse {
+            val themeState = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+            val useBlurredChat = themeState.wallpaper.chatBlurPx > 0
+            val fileAndMime: Pair<java.io.File?, String> = when (path) {
+                "/__fc_local__/chat_wallpaper.jpg" ->
+                    com.cordbubble.app.core.theme.WallpaperEngine.getChatWallpaperFile(filesDir, blurred = useBlurredChat) to "image/jpeg"
+                "/__fc_local__/custom_font.ttf" ->
+                    com.cordbubble.app.core.theme.FontEngine.getCustomFontFile(filesDir)
+                        ?.takeIf { it.name.endsWith(".ttf", ignoreCase = true) } to "font/ttf"
+                "/__fc_local__/custom_font.otf" ->
+                    com.cordbubble.app.core.theme.FontEngine.getCustomFontFile(filesDir)
+                        ?.takeIf { it.name.endsWith(".otf", ignoreCase = true) } to "font/otf"
+                else -> null to "text/plain"
+            }
+            val file = fileAndMime.first
+            if (file == null || !file.exists() || !file.isFile) {
+                return WebResourceResponse(
+                    "text/plain",
+                    "UTF-8",
+                    404,
+                    "Not Found",
+                    mapOf("Cache-Control" to "no-store", "Access-Control-Allow-Origin" to "*"),
+                    ByteArrayInputStream(ByteArray(0))
+                )
+            }
+            return try {
+                val headers = mapOf(
+                    "Cache-Control" to "no-store, must-revalidate",
+                    "Access-Control-Allow-Origin" to "*"
+                )
+                WebResourceResponse(
+                    fileAndMime.second,
+                    null,
+                    200,
+                    "OK",
+                    headers,
+                    java.io.FileInputStream(file)
+                )
+            } catch (_: Exception) {
+                WebResourceResponse(
+                    "text/plain",
+                    "UTF-8",
+                    404,
+                    "Not Found",
+                    mapOf("Cache-Control" to "no-store", "Access-Control-Allow-Origin" to "*"),
+                    ByteArrayInputStream(ByteArray(0))
+                )
+            }
+        }
 
         val ALLOWED_ORIGINS: Set<String> = setOf(
             "https://discord.com",

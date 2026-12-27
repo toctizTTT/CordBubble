@@ -67,6 +67,15 @@
             android:textSize="12sp" />
 
         <TextView
+            android:id="@+id/tvPluginRuntimeProof"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFeatureSettings="tnum"
+            android:textColor="@color/text_muted"
+            android:textSize="10.5sp" />
+
+        <TextView
             android:id="@+id/btnPluginConfig"
             android:layout_width="wrap_content"
             android:layout_height="30dp"

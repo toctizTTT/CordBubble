@@ -19,8 +19,9 @@ data class PluginDefinition(
 )
 
 /**
- * Single source of truth for all 44 built-in plugins (Stage 1: 15, Stage 2: 29).
+ * Single source of truth for all 43 built-in plugins (Stage 1: 15, Stage 2: 28).
  * Matches assets/mini_patcher.js and assets/plugins_phase2.js identically.
+ * (ConfigBackupRestore moved exclusively to native action buttons to avoid placebo toggles.)
  * Strictly client-side only — NO self-bot, NO token access, NO REST/Gateway spoofing.
  */
 object PluginCatalog {
@@ -344,13 +345,6 @@ object PluginCatalog {
             id = "ChatExporter",
             name = "Xuất lịch sử kênh ra tệp",
             description = "Lưu các tin đang hiển thị trong kênh hiện tại thành tệp .txt hoặc .md.",
-            category = PluginCategory.UTILITY,
-            defaultEnabled = true
-        ),
-        PluginDefinition(
-            id = "ConfigBackupRestore",
-            name = "Sao lưu và khôi phục cài đặt",
-            description = "Xuất hoặc nhập toàn bộ cấu hình, kênh ghim và tiện ích ra 1 tệp JSON.",
             category = PluginCategory.UTILITY,
             defaultEnabled = true
         )
