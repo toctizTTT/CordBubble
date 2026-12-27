@@ -399,6 +399,7 @@
         } catch (_e) {}
         return false;
     };
+    window.__openNotificationChannel = window.__cordBubbleTriggerNotif;
 
     // Instant channel navigation with 350ms fallback
     window.__navigateToChannel = function (targetPath) {

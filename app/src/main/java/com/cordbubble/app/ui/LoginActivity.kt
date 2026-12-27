@@ -13,6 +13,7 @@ import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.databinding.ActivityLoginBinding
 import com.cordbubble.app.service.BubbleOverlayService
 import com.cordbubble.app.web.DiscordWebEngine
+import com.cordbubble.app.web.WebViewSessionHelper
 
 class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
 
@@ -20,6 +21,7 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
     private var webEngine: DiscordWebEngine? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var loginCompleted = false
+    private var loginPageFinishedAfterAuth = false
 
     private val urlPollRunnable = object : Runnable {
         override fun run() {
@@ -94,7 +96,14 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
         binding.loginProgress.visibility = if (isLoading) View.VISIBLE else View.GONE
         val currentUrl = webEngine?.webView?.url.orEmpty()
         if (!isLoading && isAuthenticatedDiscordUrl(currentUrl)) {
-            completeLogin(currentUrl)
+            if (loginCompleted && !loginPageFinishedAfterAuth) {
+                loginPageFinishedAfterAuth = true
+                // Second flush once page fully finishes settling, then finish safely
+                WebViewSessionHelper.flushSessionNow()
+                mainHandler.postDelayed({ finalizeAndExitLogin() }, 400L)
+            } else {
+                completeLogin(currentUrl)
+            }
         }
     }
 
@@ -111,7 +120,9 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
         if (loginCompleted) return
         loginCompleted = true
         mainHandler.removeCallbacks(urlPollRunnable)
-        AppPrefs.isLoggedInConfirmed = true
+
+        // First flush immediately so Chromium starts committing cookies & LevelDB to disk
+        WebViewSessionHelper.flushSessionNow()
         if (url.contains("/channels")) {
             val idx = url.indexOf("/channels")
             if (idx >= 0) {
@@ -119,11 +130,32 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
             }
         }
         binding.tvLoginStatus.text = getString(R.string.login_detected)
+
+        // Keep WebView alive >= 950ms so Chromium finishes persisting localStorage (LevelDB)
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                WebViewSessionHelper.flushSessionNow()
+                finalizeAndExitLogin()
+            }
+        }, 950L)
+    }
+
+    private fun finalizeAndExitLogin() {
+        if (isFinishing || isDestroyed) return
+        mainHandler.removeCallbacksAndMessages(null)
+        AppPrefs.isLoggedInConfirmed = true
+        WebViewSessionHelper.flushSessionNow()
         BubbleOverlayService.reloadWeb(this)
-        mainHandler.postDelayed({ finish() }, 550L)
+        finish()
+    }
+
+    override fun onPause() {
+        WebViewSessionHelper.flushSessionNow()
+        super.onPause()
     }
 
     override fun onDestroy() {
+        WebViewSessionHelper.flushSessionNow()
         mainHandler.removeCallbacksAndMessages(null)
         webEngine?.destroy()
         webEngine = null

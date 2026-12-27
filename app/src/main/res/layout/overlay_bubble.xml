@@ -11,6 +11,21 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- Optional mini app badge at bottom-right (Zalo style) -->
+    <ImageView
+        android:id="@+id/ivMiniAppBadge"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="1dp"
+        android:layout_marginBottom="1dp"
+        android:background="@drawable/bg_mini_app_badge"
+        android:contentDescription="@null"
+        android:padding="3.5dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_bubble_brand"
+        android:visibility="gone" />
+
     <!-- Badge sits OUTSIDE ShapedBubbleContainer so clipPath never cuts it -->
     <TextView
         android:id="@+id/tvUnreadBadge"

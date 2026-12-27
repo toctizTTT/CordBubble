@@ -152,6 +152,31 @@ class BubblePhysicsController(
         scheduleIdleTuckAndDim()
     }
 
+    /** Untucks and brightens bubble while a message preview flyout is displayed. */
+    fun revealForPreview() {
+        mainHandler.removeCallbacks(idleTuckAndDimRunnable)
+        isTucked = false
+        dockedOnLeft = AppPrefs.bubblePosXRatio < 0.5f
+        val bounds = OemCompatibilityHelper.getSafeScreenBounds(context)
+        val size = bubbleParams.width.coerceAtLeast(OemCompatibilityHelper.dpToPx(context, style.sizeDp))
+        val targetX = computeUntuckedX(bounds.safeLeft, bounds.safeRight, size, dockedOnLeft)
+        animateBubbleX(targetX.toFloat())
+        bubbleContainer?.setShadowActive(style.showShadow)
+        bubbleView.animate().alpha(style.activeAlphaPercent / 100f).setDuration(120L).start()
+    }
+
+    fun isDockedOnLeft(): Boolean = dockedOnLeft
+
+    fun getUntuckedBubbleX(): Int {
+        val bounds = OemCompatibilityHelper.getSafeScreenBounds(context)
+        val size = bubbleParams.width.coerceAtLeast(OemCompatibilityHelper.dpToPx(context, style.sizeDp))
+        return computeUntuckedX(bounds.safeLeft, bounds.safeRight, size, dockedOnLeft)
+    }
+
+    fun getBubbleY(): Int = bubbleParams.y
+
+    fun getBubbleSizePx(): Int = bubbleParams.width.coerceAtLeast(OemCompatibilityHelper.dpToPx(context, style.sizeDp))
+
     fun scheduleIdleTuckAndDim() {
         mainHandler.removeCallbacks(idleTuckAndDimRunnable)
         val delay = style.idleDimDelayMs
