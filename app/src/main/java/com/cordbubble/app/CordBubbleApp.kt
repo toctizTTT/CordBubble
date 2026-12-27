@@ -36,6 +36,18 @@ class CordBubbleApp : Application() {
     @Volatile
     var activeVerifyProvider: (((String) -> Unit) -> Unit)? = null
 
+    @Volatile
+    var lastNotifSource: String = ""
+
+    @Volatile
+    var lastNotifTimeMs: Long = 0L
+
+    @Volatile
+    var lastRealtimeMode: String = "none"
+
+    @Volatile
+    var bridgeEventsReceived: Int = 0
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -115,14 +127,28 @@ class CordBubbleApp : Application() {
                 setShowBadge(true)
             }
 
+            // Fresh high-importance channel so upgraded Android 8–15 devices receive real heads-up alerts
+            val messageHighChannel = NotificationChannel(
+                CHANNEL_MESSAGES_HIGH,
+                getString(R.string.notif_channel_messages),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = getString(R.string.notif_channel_messages_desc)
+                setShowBadge(true)
+                enableVibration(true)
+                enableLights(true)
+            }
+
             manager.createNotificationChannel(serviceChannel)
             manager.createNotificationChannel(messageChannel)
+            manager.createNotificationChannel(messageHighChannel)
         }
     }
 
     companion object {
         const val CHANNEL_SERVICE = "cordbubble_service"
         const val CHANNEL_MESSAGES = "cordbubble_messages"
+        const val CHANNEL_MESSAGES_HIGH = "floatcord_messages_high"
 
         @Volatile
         lateinit var instance: CordBubbleApp

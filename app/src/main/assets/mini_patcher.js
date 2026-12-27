@@ -21,7 +21,15 @@
         "cb-layer-5-custom": "fc-layer-5-custom"
     };
 
-    if (window.__cordBubbleCoreInstalled && window.__FloatCordCore) {
+    window.__FLOATCORD_BOOT_ERRORS__ = window.__FLOATCORD_BOOT_ERRORS__ || [];
+    function recordBootError(tag, err) {
+        try {
+            window.__FLOATCORD_BOOT_ERRORS__.push(tag + ": " + String((err && (err.message || err)) || "err").slice(0, 140));
+            if (window.__FLOATCORD_BOOT_ERRORS__.length > 20) window.__FLOATCORD_BOOT_ERRORS__.shift();
+        } catch (_e) {}
+    }
+
+    if (window.__FloatCordCore && window.__FloatCordCore.__booted) {
         var nextCfg = window.__FLOATCORD_BOOT_CONFIG__ || window.__CORDBUBBLE_BOOT_CONFIG__;
         if (nextCfg) {
             try { window.__FloatCordCore.applyConfig(nextCfg); } catch (_e) {}
@@ -29,6 +37,7 @@
         return;
     }
     window.__cordBubbleCoreInstalled = true;
+    var isBubbleCollapsed = true;
 
     var DEFAULT_ENABLED = {
         "NoHeavyCosmetics": true,
@@ -300,40 +309,68 @@
         ".cb-platform-badge{display:inline-flex;align-items:center;margin-left:4px;padding:1px 4px;border:1px solid #262626;border-radius:3px;background:#141414;color:#A1A1AA;font-size:9px;font-weight:700;line-height:1.1;vertical-align:middle;}";
     var compactCssEnabled = false;
     var compactCssText = "";
+    var pendingStyleFlushBound = false;
+
+    function ensureStyleParent() {
+        return document.head || document.documentElement || null;
+    }
+
+    function scheduleStyleFlush() {
+        if (pendingStyleFlushBound) return;
+        pendingStyleFlushBound = true;
+        document.addEventListener("DOMContentLoaded", function () {
+            pendingStyleFlushBound = false;
+            try {
+                for (var i = 0; i < LAYER_ORDER.length; i++) {
+                    var lid = LAYER_ORDER[i];
+                    if (layerTexts[lid]) setStyleLayer(lid, true, layerTexts[lid]);
+                }
+            } catch (err) {
+                recordBootError("flushStyles", err);
+            }
+        }, { once: true });
+    }
 
     function setStyleLayer(layerId, enabled, cssText) {
         var mapped = LEGACY_LAYER_MAP[layerId] || layerId;
         if (LAYER_ORDER.indexOf(mapped) < 0) return;
         layerTexts[mapped] = (enabled && cssText) ? String(cssText) : "";
-        var root = document.head || document.documentElement;
-        if (!root) return;
-
-        var el = document.getElementById(mapped);
-        var text = layerTexts[mapped];
-        if (!text) {
-            if (el && el.parentNode) el.parentNode.removeChild(el);
+        var root = ensureStyleParent();
+        if (!root) {
+            if (layerTexts[mapped]) scheduleStyleFlush();
             return;
         }
-        if (!el) {
-            el = document.createElement("style");
-            el.id = mapped;
-            el.setAttribute("data-fc-layer", mapped);
-        }
-        if (el.textContent !== text) el.textContent = text;
 
-        var idx = LAYER_ORDER.indexOf(mapped);
-        var anchor = null;
-        for (var j = idx + 1; j < LAYER_ORDER.length; j++) {
-            var nextEl = document.getElementById(LAYER_ORDER[j]);
-            if (nextEl && nextEl.parentNode === root) {
-                anchor = nextEl;
-                break;
+        try {
+            var el = document.getElementById(mapped);
+            var text = layerTexts[mapped];
+            if (!text) {
+                if (el && el.parentNode) el.parentNode.removeChild(el);
+                return;
             }
-        }
-        if (anchor) {
-            if (el.nextSibling !== anchor) root.insertBefore(el, anchor);
-        } else if (el.parentNode !== root) {
-            root.appendChild(el);
+            if (!el) {
+                el = document.createElement("style");
+                el.id = mapped;
+                el.setAttribute("data-fc-layer", mapped);
+            }
+            if (el.textContent !== text) el.textContent = text;
+
+            var idx = LAYER_ORDER.indexOf(mapped);
+            var anchor = null;
+            for (var j = idx + 1; j < LAYER_ORDER.length; j++) {
+                var nextEl = document.getElementById(LAYER_ORDER[j]);
+                if (nextEl && nextEl.parentNode === root) {
+                    anchor = nextEl;
+                    break;
+                }
+            }
+            if (anchor) {
+                if (el.nextSibling !== anchor) root.insertBefore(el, anchor);
+            } else if (el.parentNode !== root) {
+                root.appendChild(el);
+            }
+        } catch (err) {
+            recordBootError("style:" + mapped, err);
         }
     }
 
@@ -444,9 +481,14 @@
 
     function probeWebpackRequire(arr) {
         if (!arr || moduleCache) return;
-        arr.push([["__cb_p_" + Date.now()], {}, function (req) {
-            captureRequire(req);
-        }]);
+        try {
+            var sym = (typeof Symbol === "function") ? Symbol() : ("__cb_p_" + Date.now());
+            arr.push([[sym], {}, function (req) {
+                captureRequire(req);
+            }]);
+        } catch (err) {
+            recordBootError("webpackProbe", err);
+        }
     }
 
     function ensureModuleCache() {
@@ -506,6 +548,9 @@
             try {
                 if (typeof exp.getName === "function" && exp.getName() === storeName) return true;
             } catch (_e) {}
+            if (storeName === "FluxDispatcher" && exp.dispatch && exp.subscribe && (exp._actionHandlers || exp._subscriptions)) {
+                return true;
+            }
             if (sig && hasProps(exp, sig)) return true;
             return false;
         });
@@ -1154,11 +1199,15 @@
                 var myId = me ? String(me.id || "") : "";
                 if (!myName && !myId) {
                     // Safe DOM fallback from bottom account panel (no token read!)
-                    var panelName = document.querySelector('[class*="panels_"] [class*="nameTag_"] [class*="panelTitle_"], [class*="panels_"] [class*="nameTag_"] > div:first-child');
+                    var panelName = document.querySelector('[class*="panels_"] [class*="nameTag_"] [class*="panelTitle_"], [class*="panels_"] [class*="title_"], [class*="panels_"] [class*="nameTag_"] > div:first-child');
                     if (panelName) myName = (panelName.textContent || "").trim();
                     var panelAvatar = document.querySelector('[class*="panels_"] img[src*="/avatars/"]');
                     var pm = panelAvatar ? String(panelAvatar.src || "").match(/\/avatars\/(\d+)\//) : null;
                     if (pm) myId = pm[1];
+                    if (!myName) {
+                        var avAria = document.querySelector('[class*="panels_"] [aria-label*=","]');
+                        if (avAria) myName = String(avAria.getAttribute("aria-label") || "").split(",")[0].trim();
+                    }
                 }
                 if (!myName && !myId) {
                     ctx.setStat("WAITING", 0, "Chưa tìm thấy ID/tên tài khoản hiện tại");
@@ -1370,18 +1419,29 @@
                         var ch = (channelStore && channelStore.getChannel) ? channelStore.getChannel(msg.channel_id) : null;
                         var guildId = (ch && ch.guild_id) ? String(ch.guild_id) : "@me";
                         var sender = (msg.author && (msg.author.global_name || msg.author.username)) || (ch && ch.name) || "Discord";
-                        var body = String(msg.content || "").trim() || (msg.attachments && msg.attachments.length ? "Đã gửi tệp đính kèm" : "Tin nhắn mới");
+                        var body = String(msg.content || "").trim() || (msg.attachments && msg.attachments.length ? "[Ảnh/Tệp đính kèm]" : "Tin nhắn mới");
                         var unread = (readStore && readStore.getUnreadCount) ? Number(readStore.getUnreadCount(msg.channel_id) || 0) : 0;
                         var mentioned = !!(me && Array.isArray(msg.mentions) && msg.mentions.some(function (u) { return String(u.id) === String(me.id); }));
-                        ctx.postToNative({
-                            type: "flux_message",
-                            channelId: String(msg.channel_id),
-                            path: "/channels/" + guildId + "/" + String(msg.channel_id),
-                            title: sender,
-                            body: body.slice(0, 180),
-                            unread: unread,
-                            mentioned: mentioned
-                        });
+                        var curPathMatch = String(location.pathname || "").match(/^\/channels\/(?:@me|\d+)\/(\d+)/);
+                        var viewingThisChannel = !!(curPathMatch && curPathMatch[1] === String(msg.channel_id));
+                        var avatarUrl = (msg.author && msg.author.id && msg.author.avatar)
+                            ? ("https://cdn.discordapp.com/avatars/" + msg.author.id + "/" + msg.author.avatar + ".png?size=64")
+                            : "";
+                        if (isBubbleCollapsed || !viewingThisChannel) {
+                            ctx.postToNative({
+                                type: "incoming_message_notification",
+                                source: "flux",
+                                channelId: String(msg.channel_id),
+                                guildId: guildId,
+                                messageId: String(msg.id || ""),
+                                authorName: sender,
+                                avatarUrl: avatarUrl,
+                                content: body.slice(0, 180),
+                                path: "/channels/" + guildId + "/" + String(msg.channel_id),
+                                unread: unread,
+                                isMention: mentioned
+                            });
+                        }
                         if (mentioned && bootConfig.enabledPlugins["HapticBridge"]) {
                             ctx.postToNative({ type: "haptic", kind: "mention" });
                         }
@@ -1568,6 +1628,9 @@
         }
         diagnostics.domNodes = domCount;
         return {
+            coreBooted: true,
+            bootErrors: window.__FLOATCORD_BOOT_ERRORS__ || [],
+            realtimeMode: fluxSubscribed ? "flux" : ((window.__cbIsDomObserverReady && window.__cbIsDomObserverReady()) ? "dom_observer" : "none"),
             schemaVersion: diagnostics.schemaVersion,
             otaRulesVersion: diagnostics.otaRulesVersion,
             safeMode: diagnostics.safeMode,
@@ -1677,6 +1740,8 @@
             setPluginExtraCss: setPluginExtraCss
         },
         setOrientation: setOrientation,
+        setBubbleCollapsed: function (c) { isBubbleCollapsed = !!c; },
+        __booted: false,
         startInspector: startInspector,
         verifyState: verifyState,
         reportUserScriptError: function (msg) { recordError("userscript", msg); },
@@ -1715,26 +1780,35 @@
     window.__FloatCordCore = coreApi;
     window.__CordBubbleCore = coreApi;
 
-    // Boot early at DocumentStart and consume any queued config from bridge_init.js!
-    if (bootConfig.patcherEnabled && !bootConfig.safeMode) {
-        installChunkInterceptor();
-    }
-    rebuildTokensLayer();
-    if (window.__FC_PENDING_COMPACT_CSS__) {
-        setCompactCss(window.__FC_PENDING_COMPACT_CSS__.enabled, window.__FC_PENDING_COMPACT_CSS__.text);
-        delete window.__FC_PENDING_COMPACT_CSS__;
-    } else {
-        rebuildBaseLayer();
-    }
-    if (window.__FC_PENDING_DYNAMIC_CSS__) {
-        setStyleLayer("fc-layer-3-layout", window.__FC_PENDING_DYNAMIC_CSS__.enabled, window.__FC_PENDING_DYNAMIC_CSS__.text);
-        delete window.__FC_PENDING_DYNAMIC_CSS__;
-    }
-    if (window.__FC_PENDING_BOOT_CONFIG__) {
-        applyConfig(window.__FC_PENDING_BOOT_CONFIG__);
-        delete window.__FC_PENDING_BOOT_CONFIG__;
-    }
-    if (!bootConfig.safeMode) rebuildCustomCssLayer();
+    // Boot early at DocumentStart — every step strictly isolated so NO single failure breaks core!
+    try {
+        if (bootConfig.patcherEnabled && !bootConfig.safeMode) {
+            installChunkInterceptor();
+        }
+    } catch (e) { recordBootError("chunkInit", e); }
+    try { rebuildTokensLayer(); } catch (e) { recordBootError("tokensLayer", e); }
+    try {
+        if (window.__FC_PENDING_COMPACT_CSS__) {
+            setCompactCss(window.__FC_PENDING_COMPACT_CSS__.enabled, window.__FC_PENDING_COMPACT_CSS__.text);
+            delete window.__FC_PENDING_COMPACT_CSS__;
+        } else {
+            rebuildBaseLayer();
+        }
+    } catch (e) { recordBootError("baseLayer", e); }
+    try {
+        if (window.__FC_PENDING_DYNAMIC_CSS__) {
+            setStyleLayer("fc-layer-3-layout", window.__FC_PENDING_DYNAMIC_CSS__.enabled, window.__FC_PENDING_DYNAMIC_CSS__.text);
+            delete window.__FC_PENDING_DYNAMIC_CSS__;
+        }
+    } catch (e) { recordBootError("layoutLayer", e); }
+    try {
+        if (window.__FC_PENDING_BOOT_CONFIG__) {
+            applyConfig(window.__FC_PENDING_BOOT_CONFIG__);
+            delete window.__FC_PENDING_BOOT_CONFIG__;
+        }
+    } catch (e) { recordBootError("pendingCfg", e); }
+    try { if (!bootConfig.safeMode) rebuildCustomCssLayer(); } catch (e) { recordBootError("customLayer", e); }
+    coreApi.__booted = true;
 
     function onReady() {
         var now = (window.performance && performance.now) ? performance.now() : Date.now();

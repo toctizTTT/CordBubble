@@ -1089,6 +1089,7 @@ class BubbleOverlayService : Service(),
         )
         engine.loadStartupChannelOrHome()
         engine.setPanelVisible(false)
+        engine.setBubbleCollapsed(true)
     }
 
     private fun toggleDiscordSidebarHot() {
@@ -1649,6 +1650,7 @@ class BubbleOverlayService : Service(),
         pView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140L).start()
 
         bubbleView?.visibility = View.GONE
+        webEngine?.setBubbleCollapsed(false)
         webEngine?.setPanelVisible(true)
         unreadCount = 0
         hasUnreadDot = false
@@ -1673,6 +1675,7 @@ class BubbleOverlayService : Service(),
         isPanelExpanded = false
         currentImeBottomPx = 0
 
+        webEngine?.setBubbleCollapsed(true)
         webEngine?.setPanelVisible(false)
         pView.visibility = View.GONE
         safeRemoveWindowView(pView, isPanelAttached)
@@ -1976,26 +1979,55 @@ class BubbleOverlayService : Service(),
     }
 
     override fun onNotificationReceived(notifId: String, title: String, body: String, path: String) {
-        // Deduplicate paired Flux MESSAGE_CREATE + Web Notification bursts within 2.5s
-        val cleanSender = PinnedChannelStore.cleanTitle(title)
-        val sig = "$cleanSender|${body.trim()}"
-        val now = System.currentTimeMillis()
-        if (sig == lastNotifDedupSig && (now - lastNotifDedupTimeMs) < 2_500L) {
+        onIncomingMessageNotification(
+            source = "legacy",
+            messageId = "",
+            notifId = notifId,
+            authorName = title,
+            content = body,
+            path = path,
+            isMention = false
+        )
+    }
+
+    override fun onIncomingMessageNotification(
+        source: String,
+        messageId: String,
+        notifId: String,
+        authorName: String,
+        content: String,
+        path: String,
+        isMention: Boolean
+    ) {
+        val cleanSender = PinnedChannelStore.cleanTitle(authorName)
+        if (!com.cordbubble.app.core.notify.FloatCordNotifier.shouldAccept(messageId, cleanSender, content)) {
             if (notifId.isNotBlank()) activePreviewNotifId = notifId
             return
         }
-        lastNotifDedupSig = sig
-        lastNotifDedupTimeMs = now
+        lastNotifDedupSig = "$cleanSender|${content.trim()}"
+        lastNotifDedupTimeMs = System.currentTimeMillis()
 
         if (!isPanelExpanded && !isAwaitingFilePicker) {
             unreadCount = (unreadCount + 1).coerceAtLeast(1)
             hasUnreadDot = true
             renderUnreadBadge(AppPrefs.styleConfig)
             landscapeRail?.setDotVisible("chat", true)
-            showOrUpdateMessagePreview(notifId, title, body, path)
+            showOrUpdateMessagePreview(notifId, cleanSender, content, path)
+            // Layer 4: real Android IMPORTANCE_HIGH heads-up notification matching test alert pipeline
+            com.cordbubble.app.core.notify.FloatCordNotifier.postMessageNotification(
+                context = this,
+                notifId = notifId,
+                sender = cleanSender,
+                body = content,
+                channelPath = path,
+                isMention = isMention
+            )
+            if (isMention && AppPrefs.styleConfig.hapticFeedback) {
+                onHapticRequested("mention")
+            }
         }
         if (path.startsWith("/channels")) {
-            upsertRecentChannel(path, title, "", notifId = notifId, markUnread = !isPanelExpanded)
+            upsertRecentChannel(path, cleanSender, "", notifId = notifId, markUnread = !isPanelExpanded)
         }
     }
 

@@ -3,8 +3,18 @@
 
     var core = window.__FloatCordCore || window.__CordBubbleCore;
     if (!core || typeof core.registerPlugin !== "function") return;
-    if (window.__cbPhase2Installed) return;
-    window.__cbPhase2Installed = true;
+    if (window.__fcPhase2Loaded) return;
+    window.__FLOATCORD_BOOT_ERRORS__ = window.__FLOATCORD_BOOT_ERRORS__ || [];
+    var _origReg = core.registerPlugin;
+    function safeReg(def) {
+        try { _origReg(def); }
+        catch (err) {
+            try { window.__FLOATCORD_BOOT_ERRORS__.push("p2:" + (def && def.id) + ": " + String((err && err.message) || err)); } catch (_e) {}
+        }
+    }
+    // Keep legacy call sites routed through safeReg without infinite recursion
+    core = Object.create(core);
+    core.registerPlugin = safeReg;
 
     function getCfg() {
         try { return (core.getConfig && core.getConfig()) || window.__FLOATCORD_BOOT_CONFIG__ || window.__CORDBUBBLE_BOOT_CONFIG__ || {}; }
@@ -1483,4 +1493,5 @@
         },
         onUnmount: function () { try { delete window.__cbExportChannelMessages; } catch (_e) {} }
     });
+    window.__fcPhase2Loaded = true;
 })();

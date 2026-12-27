@@ -438,6 +438,12 @@
     <string name="verify_dialog_title">Kiểm tra thực tế WebView</string>
     <string name="plugins_stat_offline">Chưa thể đo thực tế (hãy bật bong bóng)</string>
     <string name="plugins_stat_waiting">Chờ khớp</string>
-    <string name="plugins_stat_failed">Không khớp / Lỗi</string>
-    <string name="plugins_stat_active">Đang chạy</string>
+    <string name="plugins_stat_failed">Lỗi</string>
+    <string name="plugins_stat_active">Đang hoạt động</string>
+    <string name="plugins_stat_pending_chat">Đang chờ mở khung chat</string>
+    <string name="plugins_banner_offline">Chưa mở bóng chat nên chưa thể đo trực tiếp trên trang Discord.</string>
+    <string name="btn_open_bubble_now">Mở bóng chat ngay</string>
+    <string name="plugins_banner_safe_mode">Chế độ an toàn đang bật — toàn bộ tiện ích đang tạm dừng.</string>
+    <string name="btn_disable_safe_reload">Tắt chế độ an toàn &amp; nạp lại</string>
+    <string name="btn_reload_discord_now">Nạp lại trang Discord</string>
 </resources>

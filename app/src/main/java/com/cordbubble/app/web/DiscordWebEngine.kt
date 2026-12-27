@@ -41,6 +41,17 @@ class DiscordWebEngine(
         fun onUnreadChanged(count: Int, hasDot: Boolean)
         fun onRouteChanged(path: String, channelId: String, title: String, isAppReady: Boolean)
         fun onNotificationReceived(notifId: String, title: String, body: String, path: String)
+        fun onIncomingMessageNotification(
+            source: String,
+            messageId: String,
+            notifId: String,
+            authorName: String,
+            content: String,
+            path: String,
+            isMention: Boolean
+        ) {
+            onNotificationReceived(notifId, authorName, content, path)
+        }
         fun onPageLoading(isLoading: Boolean)
         fun onRenderProcessRecovered()
         fun onSessionExpiredHint(show: Boolean) {}
@@ -68,8 +79,12 @@ class DiscordWebEngine(
     private val nativeTelemetryBlockedCount = AtomicInteger(0)
     private val verifyCallbacks = java.util.concurrent.ConcurrentHashMap<String, (String) -> Unit>()
     private val verifySeq = AtomicInteger(0)
+    private val bridgeEventCount = AtomicInteger(0)
+    private val healAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile
     private var lastCoreDiagJson: String? = null
+    @Volatile
+    private var lastIsBubbleCollapsed: Boolean = true
 
     var webView: WebView = createWebView()
         private set
@@ -141,8 +156,11 @@ class DiscordWebEngine(
                 super.onPageStarted(view, url, favicon)
                 isPageCurrentlyLoading = true
                 listener.onPageLoading(true)
-                if (!hasDocumentStartScript && url != null && isDiscordOrigin(url)) {
-                    injectBridgeFallback(view)
+                if (url != null && isDiscordOrigin(url)) {
+                    healAttempts.remove(url)
+                    if (!hasDocumentStartScript) {
+                        injectBridgeFallback(view)
+                    }
                 }
             }
 
@@ -151,13 +169,17 @@ class DiscordWebEngine(
                 isPageCurrentlyLoading = false
                 listener.onPageLoading(false)
                 if (url != null && isDiscordOrigin(url)) {
-                    if (!hasDocumentStartScript) {
-                        injectBridgeFallback(view)
-                    }
+                    verifyAndHealCore(view, url)
+                    mainHandler.postDelayed({
+                        if (!isHibernated && view === webView && !isPageCurrentlyLoading) {
+                            verifyAndHealCore(view, url)
+                        }
+                    }, 1_200L)
                     applyCoreBootConfigNow()
                     applyCompactCssNow()
                     applyDynamicUiCssNow()
                     applyHiddenStateToPage(isHidden)
+                    setBubbleCollapsed(lastIsBubbleCollapsed)
                     executeUserScriptIfAllowed(force = true)
                     view.evaluateJavascript("window.__cordBubbleProbeState && window.__cordBubbleProbeState();", null)
                 }
@@ -275,22 +297,57 @@ class DiscordWebEngine(
         return "window.__FLOATCORD_BOOT_CONFIG__ = $bootJson; window.__CORDBUBBLE_BOOT_CONFIG__ = window.__FLOATCORD_BOOT_CONFIG__;"
     }
 
+    private fun wrapScriptIsolated(label: String, js: String): String {
+        val qLabel = JSONObject.quote(label)
+        return "try {\n$js\n} catch (_fcErr) { window.__FLOATCORD_BOOT_ERRORS__ = window.__FLOATCORD_BOOT_ERRORS__ || []; window.__FLOATCORD_BOOT_ERRORS__.push($qLabel + ': ' + String((_fcErr && (_fcErr.message || _fcErr)) || 'err')); }"
+    }
+
     private fun buildDocumentStartScript(): String {
-        return buildString(miniPatcherJs.length + pluginsPhase2Js.length + bridgeJs.length + 1024) {
-            append(buildBootHydrationJs())
+        return buildString(miniPatcherJs.length + pluginsPhase2Js.length + bridgeJs.length + 2048) {
+            append(wrapScriptIsolated("bootConfig", buildBootHydrationJs()))
             append('\n')
+            if (bridgeJs.isNotBlank()) {
+                append(wrapScriptIsolated("bridge_init.js", bridgeJs))
+                append('\n')
+            }
             if (miniPatcherJs.isNotBlank()) {
-                append(miniPatcherJs)
+                append(wrapScriptIsolated("mini_patcher.js", miniPatcherJs))
                 append('\n')
             }
             if (pluginsPhase2Js.isNotBlank()) {
-                append(pluginsPhase2Js)
-                append('\n')
-            }
-            if (bridgeJs.isNotBlank()) {
-                append(bridgeJs)
+                append(wrapScriptIsolated("plugins_phase2.js", pluginsPhase2Js))
             }
         }
+    }
+
+    private fun verifyAndHealCore(wv: WebView, pageUrl: String) {
+        val attempts = healAttempts[pageUrl] ?: 0
+        if (attempts >= 2) return
+        try {
+            wv.evaluateJavascript(
+                "(function(){ return !!(window.__FloatCordCore && window.__FloatCordCore.__booted); })()"
+            ) { raw ->
+                if (raw?.trim() != "true" && !isHibernated) {
+                    val nextAttempt = (healAttempts[pageUrl] ?: 0) + 1
+                    if (nextAttempt <= 2) {
+                        healAttempts[pageUrl] = nextAttempt
+                        injectBridgeFallback(wv)
+                        applyCurrentConfigToWebView()
+                        setBubbleCollapsed(lastIsBubbleCollapsed)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun setBubbleCollapsed(collapsed: Boolean) {
+        lastIsBubbleCollapsed = collapsed
+        if (isHibernated) return
+        webView.evaluateJavascript(
+            "window.__FloatCordCore && window.__FloatCordCore.setBubbleCollapsed && window.__FloatCordCore.setBubbleCollapsed($collapsed); window.__cbSetBubbleCollapsed && window.__cbSetBubbleCollapsed($collapsed);",
+            null
+        )
     }
 
     private fun injectBridgeFallback(wv: WebView) {
@@ -302,6 +359,8 @@ class DiscordWebEngine(
     private fun handleBridgeMessage(rawJson: String) {
         mainHandler.post {
             try {
+                val countNow = bridgeEventCount.incrementAndGet()
+                CordBubbleApp.instance.bridgeEventsReceived = countNow
                 val obj = JSONObject(rawJson)
                 when (obj.optString("type")) {
                     "unread" -> {
@@ -341,20 +400,61 @@ class DiscordWebEngine(
                         }
                         listener.onRouteChanged(path, channelId, title, isReady)
                     }
+                    "incoming_message_notification" -> {
+                        val source = obj.optString("source", "web_notification")
+                        val author = PinnedChannelStore.cleanTitle(
+                            obj.optString("authorName").ifBlank { obj.optString("title", "Discord") }
+                        )
+                        val content = obj.optString("content").ifBlank { obj.optString("body", "") }
+                        val chId = obj.optString("channelId", "")
+                        val guildId = obj.optString("guildId", "@me").ifBlank { "@me" }
+                        val path = obj.optString("path", "").ifBlank {
+                            if (chId.isNotBlank()) "/channels/$guildId/$chId" else ""
+                        }
+                        val msgId = obj.optString("messageId", "")
+                        val notifId = obj.optString("id", "")
+                        val isMention = obj.optBoolean("isMention", false)
+                        CordBubbleApp.instance.lastNotifSource = source
+                        CordBubbleApp.instance.lastNotifTimeMs = System.currentTimeMillis()
+                        if (source == "flux") CordBubbleApp.instance.lastRealtimeMode = "flux"
+                        else if (source == "dom_observer" && CordBubbleApp.instance.lastRealtimeMode != "flux") {
+                            CordBubbleApp.instance.lastRealtimeMode = "dom_observer"
+                        }
+                        listener.onIncomingMessageNotification(
+                            source = source,
+                            messageId = msgId,
+                            notifId = notifId,
+                            authorName = author,
+                            content = content,
+                            path = path,
+                            isMention = isMention
+                        )
+                    }
                     "notification" -> {
-                        listener.onNotificationReceived(
+                        CordBubbleApp.instance.lastNotifSource = "web_notification"
+                        CordBubbleApp.instance.lastNotifTimeMs = System.currentTimeMillis()
+                        listener.onIncomingMessageNotification(
+                            source = "web_notification",
+                            messageId = obj.optString("messageId", ""),
                             notifId = obj.optString("id", ""),
-                            title = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord")),
-                            body = obj.optString("body", ""),
-                            path = obj.optString("path", "")
+                            authorName = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord")),
+                            content = obj.optString("body", ""),
+                            path = obj.optString("path", ""),
+                            isMention = obj.optBoolean("isMention", false)
                         )
                     }
                     "flux_message" -> {
-                        listener.onNotificationReceived(
+                        CordBubbleApp.instance.lastNotifSource = "flux"
+                        CordBubbleApp.instance.lastNotifTimeMs = System.currentTimeMillis()
+                        CordBubbleApp.instance.lastRealtimeMode = "flux"
+                        listener.onIncomingMessageNotification(
+                            source = "flux",
+                            messageId = obj.optString("messageId", ""),
                             notifId = "",
-                            title = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord")),
-                            body = obj.optString("body", ""),
-                            path = obj.optString("path", "")
+                            authorName = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord")),
+                            content = obj.optString("body", ""),
+                            path = obj.optString("path", ""),
+                            isMention = obj.optBoolean("mentioned", false)
                         )
                     }
                     "flux_unread" -> {
@@ -408,6 +508,7 @@ class DiscordWebEngine(
                         applyCompactCssNow()
                         applyDynamicUiCssNow()
                         applyHiddenStateToPage(isHidden)
+                        setBubbleCollapsed(lastIsBubbleCollapsed)
                     }
                     "core_diag" -> {
                         val reason = obj.optString("reason", "")
@@ -746,7 +847,7 @@ class DiscordWebEngine(
             return
         }
         webView.evaluateJavascript(
-            "window.__FloatCordCore && window.__FloatCordCore.getDiagnosticsJson ? window.__FloatCordCore.getDiagnosticsJson() : null;"
+            "(function(){ var c = window.__FloatCordCore; return c && c.getDiagnosticsJson ? c.getDiagnosticsJson() : JSON.stringify({ coreBooted: false, bootErrors: window.__FLOATCORD_BOOT_ERRORS__ || [] }); })();"
         ) { rawResult ->
             val merged = try {
                 val base = if (!rawResult.isNullOrBlank() && rawResult != "null") {
@@ -757,10 +858,17 @@ class DiscordWebEngine(
                         put("schemaVersion", com.cordbubble.app.config.DiscordUiConfig.SCHEMA_VERSION)
                         put("safeMode", AppPrefs.isSafeModeEnabled)
                         put("patcherEnabled", AppPrefs.discordUiConfig.patcherEnabled)
+                        put("coreBooted", false)
                         put("cspMode", "not-loaded")
                     }
                 }
                 base.put("nativeTelemetryBlocked", totalNativeTelemetryBlocked())
+                base.put("bridgeEventsReceived", bridgeEventCount.get())
+                base.put("lastNotifSource", CordBubbleApp.instance.lastNotifSource)
+                base.put("lastNotifTimeMs", CordBubbleApp.instance.lastNotifTimeMs)
+                if (!base.has("realtimeMode")) {
+                    base.put("realtimeMode", CordBubbleApp.instance.lastRealtimeMode)
+                }
                 lastCoreDiagJson = base.toString()
                 base.toString()
             } catch (_: Exception) {
@@ -975,6 +1083,8 @@ class DiscordWebEngine(
 
         val ALLOWED_ORIGINS: Set<String> = setOf(
             "https://discord.com",
+            "https://ptb.discord.com",
+            "https://canary.discord.com",
             "https://*.discord.com"
         )
 

@@ -39,6 +39,8 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
     private var livePluginStats: Map<String, JSONObject> = emptyMap()
     private var liveNativeTelemetryBlocked: Int = 0
     private var hasLiveStatsSnapshot: Boolean = false
+    private var liveCoreBooted: Boolean = false
+    private var liveBootErrors: String = ""
 
     private val backupExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -122,6 +124,32 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
         binding.btnBackupImport.setOnClickListener {
             backupImportLauncher.launch(arrayOf("application/json", "*/*"))
         }
+        binding.btnStartOverlayNow.setOnClickListener {
+            if (android.provider.Settings.canDrawOverlays(this)) {
+                com.cordbubble.app.service.BubbleOverlayService.start(this)
+                binding.root.postDelayed({
+                    if (!isFinishing && !isDestroyed) refreshLiveStatsFromWebView(showAfter = false)
+                }, 1200L)
+            } else {
+                startActivity(Intent(this, OnboardingActivity::class.java))
+            }
+        }
+        binding.btnDisableSafeModeNow.setOnClickListener {
+            AppPrefs.isSafeModeEnabled = false
+            AppPrefs.coreBootCrashCount = 0
+            binding.switchPluginSafeMode.isChecked = false
+            CordBubbleApp.instance.notifyStyleChanged()
+            com.cordbubble.app.service.BubbleOverlayService.reloadWeb(this)
+            binding.root.postDelayed({
+                if (!isFinishing && !isDestroyed) refreshLiveStatsFromWebView(showAfter = false)
+            }, 900L)
+        }
+        binding.btnReloadDiscordNow.setOnClickListener {
+            com.cordbubble.app.service.BubbleOverlayService.reloadWeb(this)
+            binding.root.postDelayed({
+                if (!isFinishing && !isDestroyed) refreshLiveStatsFromWebView(showAfter = false)
+            }, 1500L)
+        }
 
         binding.etPluginSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -177,6 +205,8 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
     private fun refreshLiveStatsFromWebView(showAfter: Boolean) {
         if (!CordBubbleApp.instance.isOverlayServiceRunning) {
             hasLiveStatsSnapshot = false
+            liveCoreBooted = false
+            liveBootErrors = ""
             livePluginStats = emptyMap()
             renderPluginList()
             if (showAfter) showDiagnosticsDialog()
@@ -188,6 +218,11 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                 if (rawJson.isNotBlank()) {
                     val obj = JSONObject(rawJson)
                     liveNativeTelemetryBlocked = obj.optInt("nativeTelemetryBlocked", 0)
+                    liveCoreBooted = obj.optBoolean("coreBooted", obj.has("pluginStats"))
+                    val errArr = obj.optJSONArray("bootErrors")
+                    liveBootErrors = if (errArr != null && errArr.length() > 0) {
+                        (0 until errArr.length()).joinToString(" | ") { errArr.optString(it) }
+                    } else ""
                     val statsObj = obj.optJSONObject("pluginStats")
                     val map = mutableMapOf<String, JSONObject>()
                     if (statsObj != null) {
@@ -263,6 +298,18 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
         }
 
         binding.tvPluginsEmpty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+        val overlayOnline = CordBubbleApp.instance.isOverlayServiceRunning
+        binding.bannerOverlayOffline.visibility = if (!overlayOnline) View.VISIBLE else View.GONE
+        binding.bannerSafeModeOn.visibility = if (safeMode) View.VISIBLE else View.GONE
+        binding.bannerCoreNotBooted.visibility =
+            if (overlayOnline && !safeMode && hasLiveStatsSnapshot && !liveCoreBooted) View.VISIBLE else View.GONE
+        if (binding.bannerCoreNotBooted.visibility == View.VISIBLE) {
+            binding.tvCoreBootErrorDetail.text = if (liveBootErrors.isNotBlank()) {
+                "Lõi JS chưa nạp xong: $liveBootErrors"
+            } else {
+                "Khung chat đang tải trang Discord (chưa hoàn tất gắn lõi tối ưu). Bấm Nạp lại nếu chờ lâu."
+            }
+        }
         val colorOn = ContextCompat.getColor(this, R.color.brand_success)
         val colorOff = ContextCompat.getColor(this, R.color.text_muted)
         val colorSafe = ContextCompat.getColor(this, R.color.swiss_red)
@@ -298,12 +345,19 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                     tvProof.text = ""
                     tvProof.visibility = View.GONE
                 }
-                !hasLiveStatsSnapshot -> {
-                    tvStatus.text = "Đã bật"
+                !hasLiveStatsSnapshot || !overlayOnline -> {
+                    tvStatus.text = getString(R.string.plugins_stat_pending_chat)
                     tvStatus.setTextColor(colorOff)
                     tvProof.visibility = View.VISIBLE
                     tvProof.text = getString(R.string.plugins_stat_offline)
                     tvProof.setTextColor(colorOff)
+                }
+                !liveCoreBooted -> {
+                    tvStatus.text = "Đang chờ nạp lõi"
+                    tvStatus.setTextColor(colorWarn)
+                    tvProof.visibility = View.VISIBLE
+                    tvProof.text = if (liveBootErrors.isNotBlank()) liveBootErrors else "Trang Discord đang tải hoặc chưa đăng nhập"
+                    tvProof.setTextColor(colorWarn)
                 }
                 else -> {
                     tvProof.visibility = View.VISIBLE
@@ -640,7 +694,30 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                             (0 until arr.length()).joinToString(", ") { arr.optString(it) }
                         }.orEmpty().ifBlank { "Không có" }
 
+                        val coreBooted = obj.optBoolean("coreBooted", obj.has("pluginStats"))
+                        val errArr = obj.optJSONArray("bootErrors")
+                        val bootErrText = if (errArr != null && errArr.length() > 0) {
+                            (0 until errArr.length()).joinToString(" | ") { errArr.optString(it) }
+                        } else ""
+                        val rtRaw = obj.optString("realtimeMode", CordBubbleApp.instance.lastRealtimeMode)
+                        val rtLabel = when (rtRaw) {
+                            "flux" -> "FluxDispatcher"
+                            "dom_observer" -> "Dự phòng DOM"
+                            else -> "Chưa sẵn sàng"
+                        }
+                        val brEvents = obj.optInt("bridgeEventsReceived", CordBubbleApp.instance.bridgeEventsReceived)
+                        val lastSrc = obj.optString("lastNotifSource", CordBubbleApp.instance.lastNotifSource)
+                        val lastTs = obj.optLong("lastNotifTimeMs", CordBubbleApp.instance.lastNotifTimeMs)
+                        val lastNotifLine = if (lastTs > 0L) {
+                            val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(lastTs))
+                            "$fmt (${lastSrc.ifBlank { "unknown" }})"
+                        } else "Chưa nhận tin nào"
+
                         buildString {
+                            appendLine("Lõi tối ưu JS: ${if (coreBooted) "Đã nạp" else "Chưa nạp"}${if (bootErrText.isNotBlank()) " ($bootErrText)" else ""}")
+                            appendLine("Bắt tin nhắn thời gian thực: $rtLabel")
+                            appendLine("Cầu nối JS → Ứng dụng: Hoạt động (đã nhận $brEvents sự kiện)")
+                            appendLine("Thông báo tin thật gần nhất: $lastNotifLine")
                             appendLine("Tiện ích thực tế: $activeCnt chạy · $waitingCnt chờ · $failedCnt lỗi")
                             appendLine("Store Discord tìm thấy: $stores")
                             appendLine("Chặn đo lường (máy / JS): ${obj.optInt("nativeTelemetryBlocked", 0)} / ${obj.optInt("telemetryBlocked", 0)}")

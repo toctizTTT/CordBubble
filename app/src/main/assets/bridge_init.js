@@ -1,7 +1,15 @@
 (function () {
     "use strict";
 
-    if (window.__cordBubbleInstalled) {
+    window.__FLOATCORD_BOOT_ERRORS__ = window.__FLOATCORD_BOOT_ERRORS__ || [];
+    function recordBootErr(tag, err) {
+        try {
+            window.__FLOATCORD_BOOT_ERRORS__.push(tag + ": " + String((err && (err.message || err)) || "err").slice(0, 140));
+            if (window.__FLOATCORD_BOOT_ERRORS__.length > 20) window.__FLOATCORD_BOOT_ERRORS__.shift();
+        } catch (_e) {}
+    }
+
+    if (window.__cordBubbleInstalled && window.__cbBridgeBooted) {
         return;
     }
     window.__cordBubbleInstalled = true;
@@ -15,9 +23,21 @@
     var lastTitle = "";
     var lastPath = "";
     var lastUnreadSig = "";
+    var lastUnreadCount = -1;
+    var lastBadgeTotal = -1;
     var isFrozen = false;
+    var isBubbleCollapsed = true;
     var appBootReady = false;
     var heartbeatTimer = null;
+    var pendingStyleFlush = false;
+    var lastSeenMessageId = "";
+    var domMsgObserver = null;
+    var domMsgTarget = null;
+    var domMsgSeeded = false;
+
+    function ensureStyleParent() {
+        return document.head || document.documentElement || null;
+    }
 
     // Safe rAF throttling — NEVER throttles while Discord is still booting (prevents frozen splash screen!)
     var NativeRAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
@@ -105,17 +125,31 @@
 
     // 2. Freeze style + video/audio pause + rAF throttling when overlay panel is hidden
     function ensureFreezeStyle() {
-        var root = document.head || document.documentElement;
-        if (!root || document.getElementById(FREEZE_STYLE_ID)) return;
-        var st = document.createElement("style");
-        st.id = FREEZE_STYLE_ID;
-        st.textContent =
-            "html." + FROZEN_CLASS + " *, html." + FROZEN_CLASS + " *::before, html." + FROZEN_CLASS + " *::after {" +
-            "  animation-play-state: paused !important;" +
-            "  transition: none !important;" +
-            "}" +
-            "html." + FROZEN_CLASS + " video { opacity: 0.01 !important; }";
-        root.appendChild(st);
+        var root = ensureStyleParent();
+        if (!root) {
+            if (!pendingStyleFlush) {
+                pendingStyleFlush = true;
+                document.addEventListener("DOMContentLoaded", function () {
+                    pendingStyleFlush = false;
+                    try { ensureFreezeStyle(); } catch (_e) {}
+                }, { once: true });
+            }
+            return;
+        }
+        if (document.getElementById(FREEZE_STYLE_ID)) return;
+        try {
+            var st = document.createElement("style");
+            st.id = FREEZE_STYLE_ID;
+            st.textContent =
+                "html." + FROZEN_CLASS + " *, html." + FROZEN_CLASS + " *::before, html." + FROZEN_CLASS + " *::after {" +
+                "  animation-play-state: paused !important;" +
+                "  transition: none !important;" +
+                "}" +
+                "html." + FROZEN_CLASS + " video { opacity: 0.01 !important; }";
+            root.appendChild(st);
+        } catch (err) {
+            recordBootErr("freezeStyle", err);
+        }
     }
 
     function startHeartbeat() {
@@ -206,11 +240,16 @@
             if (typeof self.onshow === "function") {
                 try { self.onshow(new Event("show")); } catch (_e) {}
             }
+            var cleanSender = cleanTitleForTab(self.title);
             postToNative({
-                type: "notification",
+                type: "incoming_message_notification",
+                source: "web_notification",
                 id: id,
-                title: cleanTitleForTab(self.title),
+                title: cleanSender,
+                authorName: cleanSender,
                 body: self.body,
+                content: self.body,
+                icon: self.icon,
                 tag: self.tag,
                 path: location.pathname || ""
             });
@@ -249,9 +288,20 @@
         CordBubbleNotification.permission = "granted";
     }
     try {
-        window.Notification = CordBubbleNotification;
+        Object.defineProperty(window, "Notification", {
+            value: CordBubbleNotification,
+            configurable: true,
+            writable: true
+        });
     } catch (_err) {
-        if (NativeNotification) window.Notification = NativeNotification;
+        try {
+            window.Notification = CordBubbleNotification;
+        } catch (_err2) {
+            recordBootErr("notificationPolyfill", _err2);
+            if (NativeNotification) {
+                try { window.Notification = NativeNotification; } catch (_e3) {}
+            }
+        }
     }
 
     function cleanTitleForTab(rawTitle) {
@@ -286,7 +336,154 @@
                 title: t
             });
         }
+        if (isBubbleCollapsed && lastUnreadCount >= 0 && count > lastUnreadCount) {
+            postToNative({
+                type: "incoming_message_notification",
+                source: "dom_observer",
+                authorName: "Discord",
+                content: "Bạn có " + count + " tin nhắn chưa đọc mới",
+                path: location.pathname || "/channels/@me",
+                isMention: true
+            });
+        }
+        lastUnreadCount = count;
+        // Also scan DM sidebar number badges when collapsed (covers messages in other DMs/servers!)
+        if (isBubbleCollapsed) {
+            try {
+                var badges = document.querySelectorAll('[class*="numberBadge_"]');
+                var badgeSum = 0;
+                for (var bi = 0; bi < badges.length; bi++) {
+                    var n = parseInt((badges[bi].textContent || "").trim(), 10);
+                    if (!isNaN(n) && n > 0) badgeSum += n;
+                }
+                if (lastBadgeTotal >= 0 && badgeSum > lastBadgeTotal) {
+                    postToNative({
+                        type: "incoming_message_notification",
+                        source: "dom_observer",
+                        authorName: "Discord",
+                        content: "Có tin nhắn mới (" + (badgeSum - lastBadgeTotal) + ")",
+                        path: "/channels/@me",
+                        isMention: true
+                    });
+                }
+                lastBadgeTotal = badgeSum;
+            } catch (_eB) {}
+        }
     }
+
+    // Layer 3: Lightweight DOM observer for new incoming messages in the active channel (zero Webpack dependency!)
+    function getMyDisplayNameSafe() {
+        try {
+            var core = window.__FloatCordCore || window.__CordBubbleCore;
+            if (core && core.webpack && core.webpack.findStore) {
+                var us = core.webpack.findStore("UserStore");
+                var me = us && us.getCurrentUser ? us.getCurrentUser() : null;
+                if (me) return String(me.globalName || me.username || "").trim();
+            }
+            var el = document.querySelector('[class*="panels_"] [class*="panelTitle_"], [class*="panels_"] [class*="nameTag_"] [class*="title_"], [class*="panels_"] [class*="nameTag_"] > div:first-child');
+            if (el) return String(el.textContent || "").trim();
+        } catch (_e) {}
+        return "";
+    }
+
+    function seedLastSeenMessage() {
+        try {
+            var list = document.querySelector('ol[data-list-id="chat-messages"], [class*="scrollerInner_"]');
+            if (!list) return;
+            var items = list.querySelectorAll('li[id^="chat-messages-"]');
+            if (items.length > 0) {
+                lastSeenMessageId = items[items.length - 1].id || "";
+                domMsgSeeded = true;
+            }
+        } catch (_e) {}
+    }
+
+    function inspectDomForNewMessages() {
+        try {
+            var list = document.querySelector('ol[data-list-id="chat-messages"], [class*="scrollerInner_"]');
+            if (!list) return;
+            var items = list.querySelectorAll('li[id^="chat-messages-"]');
+            if (items.length === 0) return;
+            var last = items[items.length - 1];
+            var msgDomId = last.id || "";
+            if (!domMsgSeeded || !lastSeenMessageId) {
+                lastSeenMessageId = msgDomId;
+                domMsgSeeded = true;
+                return;
+            }
+            if (msgDomId === lastSeenMessageId) return;
+            lastSeenMessageId = msgDomId;
+            if (!isBubbleCollapsed) return;
+
+            var myName = getMyDisplayNameSafe().toLowerCase();
+            var authorEl = last.querySelector('[class*="username_"]');
+            var authorName = authorEl ? (authorEl.textContent || "").trim() : "";
+            if (!authorName) {
+                // Grouped message inherits author from previous sibling
+                var prev = last.previousElementSibling;
+                var steps = 0;
+                while (prev && steps < 6 && !authorName) {
+                    var pa = prev.querySelector && prev.querySelector('[class*="username_"]');
+                    if (pa) authorName = (pa.textContent || "").trim();
+                    prev = prev.previousElementSibling;
+                    steps++;
+                }
+            }
+            if (myName && authorName && authorName.toLowerCase() === myName) return;
+            if (last.getAttribute("data-cb-self") === "true") return;
+
+            var contentEl = last.querySelector('[id^="message-content-"], [class*="messageContent_"]');
+            var text = contentEl ? (contentEl.textContent || "").trim() : "";
+            if (!text) {
+                if (last.querySelector('img[src*="cdn.discordapp.com"], video, audio, [class*="attachment_"], [class*="embed_"]')) {
+                    text = "[Ảnh/Tệp đính kèm]";
+                } else {
+                    return;
+                }
+            }
+            var avatarEl = last.querySelector('img[src*="/avatars/"]');
+            var m = msgDomId.match(/chat-messages-(\d+)-(\d+)/);
+            postToNative({
+                type: "incoming_message_notification",
+                source: "dom_observer",
+                channelId: m ? m[1] : "",
+                messageId: m ? m[2] : msgDomId,
+                authorName: authorName || cleanTitleForTab(document.title || "Discord"),
+                avatarUrl: avatarEl ? String(avatarEl.src || "") : "",
+                content: text.slice(0, 180),
+                path: location.pathname || "/channels/@me"
+            });
+        } catch (err) {
+            recordBootErr("domMsgObserver", err);
+        }
+    }
+
+    function attachDomMessageObserver() {
+        try {
+            var list = document.querySelector('ol[data-list-id="chat-messages"], [class*="scrollerInner_"]');
+            if (!list || list === domMsgTarget) return;
+            if (domMsgObserver) domMsgObserver.disconnect();
+            domMsgTarget = list;
+            seedLastSeenMessage();
+            domMsgObserver = new MutationObserver(function () {
+                inspectDomForNewMessages();
+            });
+            domMsgObserver.observe(list, { childList: true, subtree: false });
+        } catch (err) {
+            recordBootErr("attachDomMsgObs", err);
+        }
+    }
+
+    window.__cbSetBubbleCollapsed = function (collapsed) {
+        isBubbleCollapsed = !!collapsed;
+        if (isBubbleCollapsed) {
+            seedLastSeenMessage();
+            attachDomMessageObserver();
+        }
+    };
+    window.__cbIsDomObserverReady = function () {
+        return !!domMsgObserver;
+    };
 
     function detectAppReady() {
         var p = location.pathname || "";
@@ -376,7 +573,7 @@
             }
             return;
         }
-        var root = document.head || document.documentElement;
+        var root = ensureStyleParent();
         if (!root) return;
         if (!existing) {
             existing = document.createElement("style");
@@ -516,10 +713,15 @@
     };
 
     function boot() {
-        ensureFreezeStyle();
-        attachTitleObserver();
-        sendRouteUpdate(true);
-        startHeartbeat();
+        try { ensureFreezeStyle(); } catch (e) { recordBootErr("bootFreeze", e); }
+        try { attachTitleObserver(); } catch (e) { recordBootErr("bootTitle", e); }
+        try { attachDomMessageObserver(); } catch (e) { recordBootErr("bootDomObs", e); }
+        try { sendRouteUpdate(true); } catch (e) { recordBootErr("bootRoute", e); }
+        try { startHeartbeat(); } catch (e) { recordBootErr("bootHb", e); }
+        window.__cbBridgeBooted = true;
+        // Re-check lazy chat list attachment after SPA mounts
+        setTimeout(attachDomMessageObserver, 2500);
+        setTimeout(attachDomMessageObserver, 6500);
         postToNative({ type: "bridge_ready", path: location.pathname || "" });
     }
 
