@@ -1,6 +1,7 @@
 package com.cordbubble.app.ui
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -342,13 +343,22 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             if (!isBindingControls) updateUiConfig { it.copy(patcherEnabled = checked) }
         }
         binding.switchTelemetryBlock.setOnCheckedChangeListener { _, checked ->
-            if (!isBindingControls) updateUiConfig { it.copy(telemetryBlockEnabled = checked) }
+            if (!isBindingControls) {
+                AppPrefs.setPluginEnabled("NoClientTelemetry", checked)
+                updateUiConfig { it.copy(telemetryBlockEnabled = checked) }
+            }
         }
         binding.switchQuickScrollPlugin.setOnCheckedChangeListener { _, checked ->
-            if (!isBindingControls) updateUiConfig { it.copy(quickScrollPluginEnabled = checked) }
+            if (!isBindingControls) {
+                AppPrefs.setPluginEnabled("NativeMarkAsRead", checked)
+                updateUiConfig { it.copy(quickScrollPluginEnabled = checked) }
+            }
         }
         binding.btnViewDiagnostics.setOnClickListener {
             showCoreDiagnosticsDialog()
+        }
+        binding.btnOpenPluginManager.setOnClickListener {
+            startActivity(Intent(this, PluginManagerActivity::class.java))
         }
     }
 
@@ -489,9 +499,10 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.switchCompactMedia.isChecked = u.compactMediaEmbeds
         binding.switchGamingLiteCss.isChecked = u.gamingLiteCss
         binding.switchSyncInputAccent.isChecked = u.syncInputAccent
+        val pluginStates = AppPrefs.getEnabledPluginsMap()
         binding.switchPatcherEnabled.isChecked = u.patcherEnabled
-        binding.switchTelemetryBlock.isChecked = u.telemetryBlockEnabled
-        binding.switchQuickScrollPlugin.isChecked = u.quickScrollPluginEnabled
+        binding.switchTelemetryBlock.isChecked = pluginStates["NoClientTelemetry"] ?: u.telemetryBlockEnabled
+        binding.switchQuickScrollPlugin.isChecked = pluginStates["NativeMarkAsRead"] ?: u.quickScrollPluginEnabled
 
         isBindingControls = false
         updateLabels()
@@ -571,6 +582,15 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         if (showToast) {
             Toast.makeText(this, R.string.msg_style_applied, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val pluginStates = AppPrefs.getEnabledPluginsMap()
+        isBindingControls = true
+        binding.switchTelemetryBlock.isChecked = pluginStates["NoClientTelemetry"] ?: currentUiConfig.telemetryBlockEnabled
+        binding.switchQuickScrollPlugin.isChecked = pluginStates["NativeMarkAsRead"] ?: currentUiConfig.quickScrollPluginEnabled
+        isBindingControls = false
     }
 
     override fun onPause() {

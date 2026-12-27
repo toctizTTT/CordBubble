@@ -16,9 +16,10 @@
     var lastPath = "";
     var lastUnreadSig = "";
     var isFrozen = false;
+    var appBootReady = false;
     var heartbeatTimer = null;
 
-    // Safe rAF throttling map (0% animation CPU burn while collapsed in games)
+    // Safe rAF throttling — NEVER throttles while Discord is still booting (prevents frozen splash screen!)
     var NativeRAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
     var NativeCAF = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
     var rafQueue = [];
@@ -28,7 +29,7 @@
     if (NativeRAF) {
         window.requestAnimationFrame = function (callback) {
             if (typeof callback !== "function") return 0;
-            if (!isFrozen) {
+            if (!isFrozen || !appBootReady) {
                 return NativeRAF(callback);
             }
             var id = ++rafSeq;
@@ -304,6 +305,8 @@
     function sendRouteUpdate(force) {
         var p = location.pathname || "";
         var t = document.title || "";
+        var ready = detectAppReady();
+        if (ready) appBootReady = true;
         if (!force && p === lastPath && t === lastTitle) return;
         lastPath = p;
         lastTitle = t;
@@ -313,7 +316,7 @@
             channelId: extractChannelId(p),
             title: cleanTitleForTab(t),
             rawTitle: t,
-            isAppReady: detectAppReady()
+            isAppReady: ready
         });
         parseAndSendUnread();
     }
@@ -389,7 +392,11 @@
     window.__cordBubbleSetCompactCss = function (enabled, cssText) {
         var text = typeof cssText === "string" ? cssText : "";
         if (window.__CordBubbleCore && window.__CordBubbleCore.styles) {
-            window.__CordBubbleCore.styles.setLayer("compact", !!enabled, text);
+            if (typeof window.__CordBubbleCore.styles.setCompactCss === "function") {
+                window.__CordBubbleCore.styles.setCompactCss(!!enabled, text);
+            } else {
+                window.__CordBubbleCore.styles.setLayer("cb-layer-2-base", !!enabled, text);
+            }
             return;
         }
         upsertStyleTag(COMPACT_STYLE_ID, !!enabled, text);
@@ -398,7 +405,7 @@
     window.__cordBubbleSetDynamicUiCss = function (enabled, cssText) {
         var text = typeof cssText === "string" ? cssText : "";
         if (window.__CordBubbleCore && window.__CordBubbleCore.styles) {
-            window.__CordBubbleCore.styles.setLayer("dynamic-ui", !!enabled, text);
+            window.__CordBubbleCore.styles.setLayer("cb-layer-3-layout", !!enabled, text);
             return;
         }
         upsertStyleTag(DYNAMIC_UI_STYLE_ID, !!enabled, text);
@@ -439,6 +446,16 @@
         }
         if (cleanPath.charAt(0) !== "/") return false;
         if (location.pathname === cleanPath) return true;
+
+        // Instant Flux Navigation (0ms SPA jump via NavigationRouter when available)
+        if (typeof window.__cbFluxNavigate === "function") {
+            try {
+                if (window.__cbFluxNavigate(cleanPath)) {
+                    setTimeout(function () { sendRouteUpdate(true); }, 180);
+                    return true;
+                }
+            } catch (_e) {}
+        }
 
         try {
             var safeSel = cleanPath.replace(/"/g, '\\"');

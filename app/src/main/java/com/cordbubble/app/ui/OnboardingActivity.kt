@@ -18,6 +18,7 @@ import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.core.update.AppUpdateManager
 import com.cordbubble.app.databinding.ActivityOnboardingBinding
 import com.cordbubble.app.databinding.ItemPermissionCheckBinding
+import com.cordbubble.app.overlay.SwissCollapsibleRail
 import com.cordbubble.app.service.BubbleOverlayService
 import com.cordbubble.app.web.DiscordWebEngine
 import java.io.File
@@ -41,9 +42,11 @@ class OnboardingActivity : AppCompatActivity() {
 
         InsetUtils.applySystemBarInsets(
             activity = this,
-            topView = binding.scrollRoot,
-            bottomView = binding.scrollRoot
+            topView = binding.onboardingRoot,
+            bottomView = binding.onboardingRoot
         )
+
+        setupRail()
 
         val oem = OemCompatibilityHelper.detectOem()
         binding.tvSubtitle.text = getString(R.string.onboarding_subtitle, oem.displayName)
@@ -65,6 +68,9 @@ class OnboardingActivity : AppCompatActivity() {
         binding.cardPinned.setOnClickListener {
             startActivity(Intent(this, PinnedChannelsActivity::class.java))
         }
+        binding.cardPlugins.setOnClickListener {
+            startActivity(Intent(this, PluginManagerActivity::class.java))
+        }
         binding.cardSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
@@ -79,6 +85,7 @@ class OnboardingActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        binding.onboardingRail.setSelected("home")
         refreshUiState()
         val cached = AppUpdateManager.getCachedUpdate()
         if (cached != null) {
@@ -94,6 +101,27 @@ class OnboardingActivity : AppCompatActivity() {
             pendingInstallApk = null
             if (!AppUpdateManager.installApk(this, waitingApk)) {
                 Toast.makeText(this, R.string.update_err_install, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun setupRail() {
+        binding.onboardingRail.setDestinations(
+            destinations = listOf(
+                SwissCollapsibleRail.Destination("home", getString(R.string.rail_home), R.drawable.ic_home_swiss),
+                SwissCollapsibleRail.Destination("pinned", getString(R.string.rail_pinned), R.drawable.ic_pin_outline),
+                SwissCollapsibleRail.Destination("plugins", getString(R.string.rail_plugins), R.drawable.ic_grid_plugins),
+                SwissCollapsibleRail.Destination("customize", getString(R.string.rail_customize), R.drawable.ic_palette),
+                SwissCollapsibleRail.Destination("settings", getString(R.string.rail_settings), R.drawable.ic_settings)
+            ),
+            initialSelectedId = "home"
+        ) { id ->
+            when (id) {
+                "home" -> Unit
+                "pinned" -> startActivity(Intent(this, PinnedChannelsActivity::class.java))
+                "plugins" -> startActivity(Intent(this, PluginManagerActivity::class.java))
+                "customize" -> startActivity(Intent(this, BubbleCustomizeActivity::class.java))
+                "settings" -> startActivity(Intent(this, SettingsActivity::class.java))
             }
         }
     }

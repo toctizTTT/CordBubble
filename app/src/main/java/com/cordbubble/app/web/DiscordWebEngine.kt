@@ -42,6 +42,8 @@ class DiscordWebEngine(
         fun onPageLoading(isLoading: Boolean)
         fun onRenderProcessRecovered()
         fun onSessionExpiredHint(show: Boolean) {}
+        fun onHapticRequested(kind: String) {}
+        fun onSafeModeAutoTriggered(reason: String) {}
     }
 
     data class CurrentChannelInfo(
@@ -56,6 +58,9 @@ class DiscordWebEngine(
     private val miniPatcherJs: String by lazy { loadAssetText("mini_patcher.js") }
     private val bridgeJs: String by lazy { loadAssetText("bridge_init.js") }
     private val compactCss: String by lazy { loadAssetText("compact_zalo.css") }
+    private val transparentVideoPoster: Bitmap by lazy {
+        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    }
     private val nativeTelemetryBlockedCount = AtomicInteger(0)
     @Volatile
     private var lastCoreDiagJson: String? = null
@@ -103,7 +108,7 @@ class DiscordWebEngine(
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val uri = request?.url ?: return null
-                if (!AppPrefs.isSafeModeEnabled && AppPrefs.discordUiConfig.telemetryBlockEnabled) {
+                if (!AppPrefs.isSafeModeEnabled && AppPrefs.getEnabledPluginsMap()["NoClientTelemetry"] != false) {
                     if (isBlockedTelemetryRequest(uri)) {
                         nativeTelemetryBlockedCount.incrementAndGet()
                         return WebResourceResponse(
@@ -167,6 +172,8 @@ class DiscordWebEngine(
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap = transparentVideoPoster
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -220,9 +227,14 @@ class DiscordWebEngine(
     }
 
     private fun buildBootHydrationJs(): String {
+        val bounds = com.cordbubble.app.compat.OemCompatibilityHelper.getSafeScreenBounds(themedContext)
+        val isLand = bounds.totalWidth > bounds.totalHeight
+        val rulesJson = com.cordbubble.app.core.patcher.PatchRulesRepository.getActiveRulesJson(themedContext)
         val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
             safeMode = AppPrefs.isSafeModeEnabled,
-            accentColorInt = AppPrefs.styleConfig.borderColorStart
+            accentColorInt = AppPrefs.styleConfig.borderColorStart,
+            isLandscape = isLand,
+            otaRulesJson = rulesJson
         )
         return "window.__CORDBUBBLE_BOOT_CONFIG__ = $bootJson;"
     }
@@ -265,6 +277,9 @@ class DiscordWebEngine(
                         val channelId = obj.optString("channelId", "")
                         val title = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord"))
                         val isReady = obj.optBoolean("isAppReady", false)
+                        if (isReady && path.startsWith("/channels") && AppPrefs.coreBootCrashCount > 0) {
+                            AppPrefs.coreBootCrashCount = 0
+                        }
                         if (path.startsWith("/channels")) {
                             isOnLoginRoute = false
                             mainHandler.removeCallbacks(sessionExpiredHintRunnable)
@@ -294,6 +309,23 @@ class DiscordWebEngine(
                             path = obj.optString("path", "")
                         )
                     }
+                    "flux_message" -> {
+                        listener.onNotificationReceived(
+                            notifId = "",
+                            title = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord")),
+                            body = obj.optString("body", ""),
+                            path = obj.optString("path", "")
+                        )
+                    }
+                    "flux_unread" -> {
+                        listener.onUnreadChanged(
+                            count = obj.optInt("count", 0).coerceAtLeast(0),
+                            hasDot = obj.optBoolean("hasDot", false)
+                        )
+                    }
+                    "haptic" -> {
+                        listener.onHapticRequested(obj.optString("kind", "tick"))
+                    }
                     "bridge_ready" -> {
                         applyCoreBootConfigNow()
                         applyCompactCssNow()
@@ -301,15 +333,22 @@ class DiscordWebEngine(
                         applyHiddenStateToPage(isHidden)
                     }
                     "core_diag" -> {
+                        val reason = obj.optString("reason", "")
                         val diagObj = obj.optJSONObject("diagnostics")
                         if (diagObj != null) {
                             diagObj.put("nativeTelemetryBlocked", nativeTelemetryBlockedCount.get())
                             lastCoreDiagJson = diagObj.toString()
                         }
-                        if (obj.optString("reason") == "auto_error_threshold") {
-                            AppPrefs.isSafeModeEnabled = true
-                            applyCompactCssNow()
-                            applyDynamicUiCssNow()
+                        if (reason == "auto_error_threshold" || reason == "watchdog_unmounted") {
+                            val strikes = AppPrefs.coreBootCrashCount + 1
+                            AppPrefs.coreBootCrashCount = strikes
+                            if (strikes >= 2 || reason == "auto_error_threshold") {
+                                AppPrefs.isSafeModeEnabled = true
+                                applyCoreBootConfigNow()
+                                applyCompactCssNow()
+                                applyDynamicUiCssNow()
+                                listener.onSafeModeAutoTriggered(reason)
+                            }
                         }
                     }
                 }
@@ -435,14 +474,39 @@ class DiscordWebEngine(
     }
 
     fun applyCoreBootConfigNow() {
+        val bounds = com.cordbubble.app.compat.OemCompatibilityHelper.getSafeScreenBounds(themedContext)
+        val isLand = bounds.totalWidth > bounds.totalHeight
+        val rulesJson = com.cordbubble.app.core.patcher.PatchRulesRepository.getActiveRulesJson(themedContext)
         val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
             safeMode = AppPrefs.isSafeModeEnabled,
-            accentColorInt = AppPrefs.styleConfig.borderColorStart
+            accentColorInt = AppPrefs.styleConfig.borderColorStart,
+            isLandscape = isLand,
+            otaRulesJson = rulesJson
         )
         webView.evaluateJavascript(
             "window.__cordBubbleApplyBootConfig && window.__cordBubbleApplyBootConfig($bootJson);",
             null
         )
+    }
+
+    fun setOrientationLandscape(isLandscape: Boolean) {
+        if (isHibernated) return
+        webView.evaluateJavascript(
+            "window.__CordBubbleCore && window.__CordBubbleCore.setOrientation && window.__CordBubbleCore.setOrientation($isLandscape);",
+            null
+        )
+    }
+
+    fun markCurrentChannelRead(callback: ((Boolean) -> Unit)? = null) {
+        if (isHibernated) {
+            callback?.invoke(false)
+            return
+        }
+        webView.evaluateJavascript(
+            "typeof window.__cbMarkCurrentRead === 'function' ? window.__cbMarkCurrentRead() : false;"
+        ) { raw ->
+            callback?.invoke(raw == "true")
+        }
     }
 
     fun queryCoreDiagnostics(callback: (String) -> Unit) {

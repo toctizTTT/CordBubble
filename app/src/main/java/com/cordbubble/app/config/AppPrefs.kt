@@ -36,6 +36,11 @@ object AppPrefs {
     private const val KEY_LAST_UPDATE_CHECK = "last_update_check_time"
     private const val KEY_LAST_NOTIFIED_UPDATE_CODE = "last_notified_update_code"
     private const val KEY_CACHED_UPDATE_JSON = "cached_update_json"
+    private const val KEY_PLUGIN_STATES_JSON = "plugin_states_json"
+    private const val KEY_QUICK_CSS = "quick_css_text"
+    private const val KEY_OTA_RULES_JSON = "ota_rules_json"
+    private const val KEY_OTA_RULES_SYNC_MS = "ota_rules_sync_ms"
+    private const val KEY_CORE_BOOT_CRASH_COUNT = "core_boot_crash_count"
     private const val AVATAR_FILE_NAME = "custom_avatar.png"
 
     private lateinit var prefs: SharedPreferences
@@ -208,6 +213,65 @@ object AppPrefs {
                 prefs.edit().putString(KEY_CACHED_UPDATE_JSON, value).apply()
             }
         }
+
+    var pluginStatesJson: String?
+        get() = prefs.getString(KEY_PLUGIN_STATES_JSON, null)
+        set(value) {
+            prefs.edit().putString(KEY_PLUGIN_STATES_JSON, value ?: "{}").apply()
+        }
+
+    var quickCssText: String
+        get() = prefs.getString(KEY_QUICK_CSS, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_QUICK_CSS, value).apply()
+        }
+
+    var cachedOtaRulesJson: String?
+        get() = prefs.getString(KEY_OTA_RULES_JSON, null)
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove(KEY_OTA_RULES_JSON).apply()
+            } else {
+                prefs.edit().putString(KEY_OTA_RULES_JSON, value).apply()
+            }
+        }
+
+    var lastOtaRulesSyncMs: Long
+        get() = prefs.getLong(KEY_OTA_RULES_SYNC_MS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_OTA_RULES_SYNC_MS, value).apply()
+        }
+
+    var coreBootCrashCount: Int
+        get() = prefs.getInt(KEY_CORE_BOOT_CRASH_COUNT, 0).coerceAtLeast(0)
+        set(value) {
+            prefs.edit().putInt(KEY_CORE_BOOT_CRASH_COUNT, value.coerceAtLeast(0)).apply()
+        }
+
+    fun getEnabledPluginsMap(): MutableMap<String, Boolean> {
+        val map = com.cordbubble.app.core.patcher.PluginCatalog.defaultEnabledMap().toMutableMap()
+        val raw = pluginStatesJson
+        if (!raw.isNullOrBlank()) {
+            try {
+                val obj = org.json.JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = obj.optBoolean(k, map[k] ?: false)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return map
+    }
+
+    fun setPluginEnabled(pluginId: String, enabled: Boolean) {
+        val map = getEnabledPluginsMap()
+        map[pluginId] = enabled
+        val obj = org.json.JSONObject()
+        for ((k, v) in map) obj.put(k, v)
+        pluginStatesJson = obj.toString()
+    }
 
     fun effectiveCompactCssEnabled(): Boolean = isCompactCssEnabled && !isSafeModeEnabled
 

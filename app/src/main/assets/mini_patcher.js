@@ -1,6 +1,19 @@
 (function () {
     "use strict";
 
+    var SCHEMA_VERSION = 1;
+    var BOOT_START_MS = (window.performance && performance.now) ? performance.now() : Date.now();
+    var MAX_PLUGIN_ERRORS = 5;
+
+    // Exact 5-tier CSS Layering (deterministic cascade)
+    var LAYER_ORDER = [
+        "cb-layer-1-tokens",
+        "cb-layer-2-base",
+        "cb-layer-3-layout",
+        "cb-layer-4-plugins",
+        "cb-layer-5-custom"
+    ];
+
     if (window.__cordBubbleCoreInstalled && window.__CordBubbleCore) {
         if (window.__CORDBUBBLE_BOOT_CONFIG__) {
             try { window.__CordBubbleCore.applyConfig(window.__CORDBUBBLE_BOOT_CONFIG__); } catch (_e) {}
@@ -9,87 +22,136 @@
     }
     window.__cordBubbleCoreInstalled = true;
 
-    var SCHEMA_VERSION = 2;
-    var MAX_PLUGIN_ERRORS = 5;
-    var STYLE_LAYER_ORDER = ["tokens", "base", "compact", "dynamic-ui", "plugin-overrides"];
-    var STYLE_LAYER_IDS = {
-        "tokens": "cordbubble-layer-tokens",
-        "base": "cordbubble-layer-base",
-        "compact": "cordbubble-compact-style",
-        "dynamic-ui": "cordbubble-discord-ui",
-        "plugin-overrides": "cordbubble-layer-plugins"
+    var DEFAULT_ENABLED = {
+        "NoHeavyCosmetics": true,
+        "ZeroClutterUI": true,
+        "SmartMediaDownscaler": true,
+        "NoAutoPlayMedia": true,
+        "LiteEmbeds": false,
+        "NoClientTelemetry": true,
+        "TrueBubbleLayout": false,
+        "LandscapeGamingHUD": true,
+        "RoleColorEverywhere": true,
+        "PlatformIndicators": false,
+        "InstantFluxNavigation": true,
+        "RealtimeDispatcherBridge": true,
+        "NativeMarkAsRead": true,
+        "HapticBridge": true,
+        "ContextAwareAutoProfile": true
     };
 
-    var defaultBoot = {
+    var DEFAULT_SELECTORS = {
+        guildsNav: ['[class*="base_"] > [class*="content_"] > nav[class*="guilds_"]', 'nav[aria-label*="Servers"]'],
+        sidebar: ['[class*="base_"] > [class*="content_"] > [class*="sidebar_"]', '[class*="base_"] > [class*="content_"] > div > [class*="sidebar_"]'],
+        membersWrap: ['[class*="chat_"] > [class*="content_"] > [class*="membersWrap_"]', '[class*="chat_"] [class*="membersWrap_"]'],
+        chatRoot: ['[class*="chat_"]', 'main[aria-label]'],
+        chatContent: ['[class*="chatContent_"]', '[class*="chat_"] main'],
+        chatToolbar: ['[class*="chat_"] [class*="toolbar_"]', 'section[class*="title_"] [class*="toolbar_"]'],
+        messagesWrapper: ['[class*="messagesWrapper_"]', '[role="log"]'],
+        scroller: ['[class*="messagesWrapper_"] [class*="scroller_"]', '[data-list-id="chat-messages"]'],
+        messageItem: ['[id^="chat-messages-"]', 'li[class*="messageListItem_"]'],
+        messageHeader: ['[class*="messagesWrapper_"] h3[class*="header_"]', '[id^="chat-messages-"] [class*="headerText_"]'],
+        repliedMessage: ['[class*="repliedMessage_"]', '[id^="message-reply-context-"]'],
+        composerForm: ['form[class*="form_"]', '[class*="chatContent_"] form'],
+        composerBox: ['[class*="channelTextArea_"]', '[class*="scrollableContainer_"]'],
+        messageActions: ['[class*="buttonContainer_"] [class*="buttonsInner_"]', '[aria-label="Message Actions"]'],
+        autocomplete: ['[class*="autocomplete_"]', '[class*="autocompleteInner_"]'],
+        headerBar: ['[class*="chat_"] > section[class*="title_"]', 'header[class*="mobileHeader_"]', '[class*="headerBar_"][role="banner"]']
+    };
+
+    var bootConfig = mergeBootConfig({
         schemaVersion: SCHEMA_VERSION,
         safeMode: false,
         patcherEnabled: true,
-        telemetryBlockEnabled: true,
-        plugins: {
-            "no-telemetry": true,
-            "gaming-motion-kill": true,
-            "media-clamp": true,
-            "clean-composer": true,
-            "compact-header": true,
-            "focus-chat": false,
-            "hide-avatars": false,
-            "quick-scroll-btn": true
-        },
-        tokens: {
-            bg: "#313338",
-            input: "#383A40",
-            accent: "#E31B1B",
-            textScale: 95,
-            density: "balanced",
-            radius: "8px"
-        },
-        ui: {
-            focusChatOnly: false,
-            hideDiscordHeader: true,
-            hideMessageAvatars: false,
-            compactMediaEmbeds: true,
-            gamingLiteCss: true,
-            syncInputAccent: true
-        }
-    };
+        isLandscape: false,
+        enabledPlugins: DEFAULT_ENABLED,
+        pluginSettings: {},
+        tokens: { bg: "#313338", input: "#383A40", accent: "#E31B1B", textScale: 95, density: "balanced", radius: "8px" },
+        quickCss: "",
+        otaRules: null
+    }, window.__CORDBUBBLE_BOOT_CONFIG__ || {});
 
-    var bootConfig = mergeConfig(defaultBoot, window.__CORDBUBBLE_BOOT_CONFIG__ || {});
-
-    function mergeConfig(base, incoming) {
+    function mergeBootConfig(base, inc) {
         var out = {
-            schemaVersion: Number(incoming.schemaVersion || base.schemaVersion || SCHEMA_VERSION),
-            safeMode: typeof incoming.safeMode === "boolean" ? incoming.safeMode : base.safeMode,
-            patcherEnabled: typeof incoming.patcherEnabled === "boolean" ? incoming.patcherEnabled : base.patcherEnabled,
-            telemetryBlockEnabled: typeof incoming.telemetryBlockEnabled === "boolean" ? incoming.telemetryBlockEnabled : base.telemetryBlockEnabled,
-            plugins: {},
+            schemaVersion: Number(inc.schemaVersion || base.schemaVersion || SCHEMA_VERSION),
+            safeMode: typeof inc.safeMode === "boolean" ? inc.safeMode : !!base.safeMode,
+            patcherEnabled: typeof inc.patcherEnabled === "boolean" ? inc.patcherEnabled : !!base.patcherEnabled,
+            isLandscape: typeof inc.isLandscape === "boolean" ? inc.isLandscape : !!base.isLandscape,
+            enabledPlugins: {},
+            pluginSettings: {},
             tokens: {},
-            ui: {}
+            quickCss: typeof inc.quickCss === "string" ? inc.quickCss : (base.quickCss || ""),
+            otaRules: inc.otaRules || base.otaRules || null
         };
         var k;
-        for (k in base.plugins) out.plugins[k] = base.plugins[k];
-        if (incoming.plugins) {
-            for (k in incoming.plugins) out.plugins[k] = !!incoming.plugins[k];
+        for (k in base.enabledPlugins) out.enabledPlugins[k] = !!base.enabledPlugins[k];
+        if (inc.enabledPlugins && typeof inc.enabledPlugins === "object") {
+            for (k in inc.enabledPlugins) out.enabledPlugins[k] = !!inc.enabledPlugins[k];
+        }
+        for (k in base.pluginSettings) out.pluginSettings[k] = base.pluginSettings[k];
+        if (inc.pluginSettings && typeof inc.pluginSettings === "object") {
+            for (k in inc.pluginSettings) out.pluginSettings[k] = inc.pluginSettings[k];
         }
         for (k in base.tokens) out.tokens[k] = base.tokens[k];
-        if (incoming.tokens) {
-            for (k in incoming.tokens) out.tokens[k] = incoming.tokens[k];
-        }
-        for (k in base.ui) out.ui[k] = base.ui[k];
-        if (incoming.ui) {
-            for (k in incoming.ui) out.ui[k] = incoming.ui[k];
+        if (inc.tokens && typeof inc.tokens === "object") {
+            for (k in inc.tokens) out.tokens[k] = inc.tokens[k];
         }
         return out;
     }
 
-    // ---- Diagnostics & Fail-Safe ----
+    // ---- Central Selector Registry (+ OTA Rules merge) ----
+    var SELECTORS = {};
+    var blockedTelemetryPaths = ["/api/v9/science", "/api/v10/science", "/api/v9/track", "/api/v10/track"];
+    var blockedTelemetryHosts = ["sentry.io"];
+    var otaRulesVersion = 1;
+
+    function resetSelectors() {
+        SELECTORS = {};
+        for (var k in DEFAULT_SELECTORS) SELECTORS[k] = DEFAULT_SELECTORS[k].slice();
+    }
+    resetSelectors();
+
+    function applyRemoteRules(rulesObj) {
+        if (!rulesObj || typeof rulesObj !== "object") return false;
+        try {
+            if (typeof rulesObj.rulesVersion === "number") otaRulesVersion = rulesObj.rulesVersion;
+            if (Array.isArray(rulesObj.blockedTelemetryPaths)) {
+                blockedTelemetryPaths = rulesObj.blockedTelemetryPaths.filter(function (s) { return typeof s === "string"; });
+            }
+            if (Array.isArray(rulesObj.blockedTelemetryHosts)) {
+                blockedTelemetryHosts = rulesObj.blockedTelemetryHosts.filter(function (s) { return typeof s === "string"; });
+            }
+            if (rulesObj.selectors && typeof rulesObj.selectors === "object") {
+                for (var key in rulesObj.selectors) {
+                    var arr = rulesObj.selectors[key];
+                    if (Array.isArray(arr) && arr.length > 0) {
+                        SELECTORS[key] = arr.filter(function (x) { return typeof x === "string" && x.length > 0; });
+                    }
+                }
+            }
+            diagnostics.otaRulesVersion = otaRulesVersion;
+            return true;
+        } catch (err) {
+            recordError("ota-rules", err);
+            return false;
+        }
+    }
+    if (bootConfig.otaRules) applyRemoteRules(bootConfig.otaRules);
+
+    // ---- Diagnostics & Fail-Safe Watchdog ----
     var diagnostics = {
         schemaVersion: SCHEMA_VERSION,
+        otaRulesVersion: otaRulesVersion,
         safeMode: !!bootConfig.safeMode,
         patcherEnabled: !!bootConfig.patcherEnabled,
         cspMode: "export-wrapper",
+        bootTimeMs: 0,
+        domNodes: 0,
         hookedChunks: 0,
         seenModules: 0,
         telemetryBlocked: 0,
+        storesFound: [],
+        pluginStatus: {},
         activePlugins: [],
         autoDisabledPlugins: [],
         mountedSlots: [],
@@ -98,53 +160,28 @@
         recentErrors: []
     };
 
-    function recordError(source, err) {
-        var msg = String((err && (err.message || err)) || "unknown");
-        diagnostics.errorCount += 1;
-        diagnostics.recentErrors.push({
-            t: Date.now(),
-            src: String(source || "core"),
-            msg: msg.slice(0, 140)
-        });
-        if (diagnostics.recentErrors.length > 12) {
-            diagnostics.recentErrors.shift();
-        }
-        if (diagnostics.errorCount >= MAX_PLUGIN_ERRORS && !diagnostics.safeMode) {
-            enterSafeMode("auto_error_threshold");
-        }
-    }
-
-    function postCoreDiag(reason) {
+    function bridgePost(payload) {
         try {
             if (window.CordBubbleBridge && typeof window.CordBubbleBridge.postMessage === "function") {
-                window.CordBubbleBridge.postMessage(JSON.stringify({
-                    type: "core_diag",
-                    reason: reason || "snapshot",
-                    diagnostics: buildDiagnosticsSnapshot()
-                }));
+                window.CordBubbleBridge.postMessage(JSON.stringify(payload));
             }
         } catch (_e) {}
     }
 
-    // ---- Layer 3: Selector Registry (Resilient to Rspack hash rotation) ----
-    var SELECTORS = {
-        guildsNav: ['[class*="base_"] > [class*="content_"] > nav[class*="guilds_"]', 'nav[aria-label*="Servers"]'],
-        sidebar: ['[class*="base_"] > [class*="content_"] > [class*="sidebar_"]', '[class*="base_"] > [class*="content_"] > div > [class*="sidebar_"]'],
-        membersWrap: ['[class*="chat_"] > [class*="content_"] > [class*="membersWrap_"]', '[class*="chat_"] [class*="membersWrap_"]'],
-        chatRoot: ['[class*="chat_"]', 'main[aria-label]'],
-        chatContent: ['[class*="chatContent_"]', '[class*="chat_"] main'],
-        messagesWrapper: ['[class*="messagesWrapper_"]', '[role="log"]'],
-        scroller: ['[class*="messagesWrapper_"] [class*="scroller_"]', '[data-list-id="chat-messages"]'],
-        scrollerContent: ['[class*="scrollerContent_"]'],
-        composerForm: ['form[class*="form_"]', '[class*="chatContent_"] form'],
-        composerBox: ['[class*="channelTextArea_"]', '[class*="scrollableContainer_"]'],
-        autocomplete: ['[class*="autocomplete_"]', '[class*="autocompleteInner_"]'],
-        headerBar: ['[class*="chat_"] > section[class*="title_"]', 'header[class*="mobileHeader_"]', '[class*="headerBar_"][role="banner"]'],
-        mediaWrapper: ['[class*="messagesWrapper_"] [class*="imageWrapper_"]', '[class*="messagesWrapper_"] [class*="mediaAttachmentsContainer_"]'],
-        profileEffects: ['[class*="profileEffects_"]']
-    };
+    function recordError(source, err) {
+        diagnostics.errorCount += 1;
+        diagnostics.recentErrors.push({
+            t: Date.now(),
+            src: String(source || "core"),
+            msg: String((err && (err.message || err)) || "unknown").slice(0, 140)
+        });
+        if (diagnostics.recentErrors.length > 14) diagnostics.recentErrors.shift();
+        if (diagnostics.errorCount >= MAX_PLUGIN_ERRORS && !bootConfig.safeMode) {
+            enterSafeMode("auto_error_threshold");
+        }
+    }
 
-    function querySelectorFirst(key) {
+    function queryFirst(key) {
         var list = SELECTORS[key];
         if (!list) return null;
         for (var i = 0; i < list.length; i++) {
@@ -156,7 +193,7 @@
         return null;
     }
 
-    function querySelectorAllKey(key) {
+    function queryAll(key) {
         var list = SELECTORS[key];
         if (!list) return [];
         for (var i = 0; i < list.length; i++) {
@@ -170,199 +207,146 @@
 
     function checkSelectorHealth() {
         var health = {};
-        for (var key in SELECTORS) {
-            health[key] = !!querySelectorFirst(key);
-        }
+        for (var k in SELECTORS) health[k] = !!queryFirst(k);
         diagnostics.selectorHealth = health;
         return health;
     }
 
     // ---- Layer 3: Deterministic 5-Tier Style Layering ----
-    var styleLayerContents = {
-        "tokens": "",
-        "base": "",
-        "compact": "",
-        "dynamic-ui": "",
-        "plugin-overrides": ""
-    };
+    var layerTexts = {};
+    var baseStaticCss =
+        "html,body,#app-mount{overscroll-behavior:contain !important;}" +
+        '[class*="chatContent_"],[class*="form_"],[class*="channelTextArea_"],[class*="scrollableContainer_"]{overflow:visible !important;}' +
+        '[class*="autocomplete_"],[class*="autocompleteInner_"]{display:block !important;visibility:visible !important;opacity:1 !important;max-height:45vh !important;overflow-y:auto !important;overflow-x:hidden !important;z-index:1000 !important;}' +
+        '[class*="autocomplete_"] [class*="rail_"]{display:flex !important;visibility:visible !important;opacity:1 !important;}' +
+        ".cb-slot-scroll-btn{position:fixed;right:12px;bottom:74px;z-index:990;height:30px;padding:0 10px;border:1px solid #262626;border-radius:4px;background:#141414;color:#FAFAFA;font-size:10.5px;font-weight:700;letter-spacing:0.05em;cursor:pointer;display:none;align-items:center;}" +
+        ".cb-slot-scroll-btn.cb-visible{display:flex;}" +
+        ".cb-lite-embed{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;margin:4px 0;background:#141414;border:1px solid #262626;border-radius:8px;color:#FAFAFA;font-size:12px;cursor:pointer;}" +
+        ".cb-lite-embed-meta{display:flex;flex-direction:column;min-width:0;}" +
+        ".cb-lite-embed-host{color:#FAFAFA;font-weight:700;font-size:12px;}" +
+        ".cb-lite-embed-hint{color:#A1A1AA;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+        ".cb-lite-embed-btn{border:1px solid #FFFFFF;background:#FFFFFF;color:#0A0A0A;border-radius:4px;padding:4px 8px;font-size:10.5px;font-weight:700;flex-shrink:0;}" +
+        ".cb-platform-badge{display:inline-flex;align-items:center;margin-left:4px;padding:1px 4px;border:1px solid #262626;border-radius:3px;background:#141414;color:#A1A1AA;font-size:9px;font-weight:700;line-height:1.1;vertical-align:middle;}";
+    var compactCssEnabled = false;
+    var compactCssText = "";
 
-    function ensureStyleRoot() {
-        return document.head || document.documentElement;
-    }
-
-    function applyStyleLayer(layerName, enabled, cssText) {
-        if (!STYLE_LAYER_IDS[layerName]) return;
-        styleLayerContents[layerName] = enabled && cssText ? String(cssText) : "";
-        var root = ensureStyleRoot();
+    function setStyleLayer(layerId, enabled, cssText) {
+        if (LAYER_ORDER.indexOf(layerId) < 0) return;
+        layerTexts[layerId] = (enabled && cssText) ? String(cssText) : "";
+        var root = document.head || document.documentElement;
         if (!root) return;
 
-        var id = STYLE_LAYER_IDS[layerName];
-        var existing = document.getElementById(id);
-        var text = styleLayerContents[layerName];
-
+        var el = document.getElementById(layerId);
+        var text = layerTexts[layerId];
         if (!text) {
-            if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+            if (el && el.parentNode) el.parentNode.removeChild(el);
             return;
         }
-        if (!existing) {
-            existing = document.createElement("style");
-            existing.id = id;
-            existing.setAttribute("data-cb-layer", layerName);
+        if (!el) {
+            el = document.createElement("style");
+            el.id = layerId;
+            el.setAttribute("data-cb-layer", layerId);
         }
-        if (existing.textContent !== text) {
-            existing.textContent = text;
-        }
+        if (el.textContent !== text) el.textContent = text;
 
-        // Maintain deterministic cascade order across all 5 tiers
-        var idx = STYLE_LAYER_ORDER.indexOf(layerName);
-        var nextAnchor = null;
-        for (var j = idx + 1; j < STYLE_LAYER_ORDER.length; j++) {
-            var nextEl = document.getElementById(STYLE_LAYER_IDS[STYLE_LAYER_ORDER[j]]);
+        var idx = LAYER_ORDER.indexOf(layerId);
+        var anchor = null;
+        for (var j = idx + 1; j < LAYER_ORDER.length; j++) {
+            var nextEl = document.getElementById(LAYER_ORDER[j]);
             if (nextEl && nextEl.parentNode === root) {
-                nextAnchor = nextEl;
+                anchor = nextEl;
                 break;
             }
         }
-        if (nextAnchor) {
-            if (existing.nextSibling !== nextAnchor) {
-                root.insertBefore(existing, nextAnchor);
-            }
-        } else if (existing.parentNode !== root) {
-            root.appendChild(existing);
+        if (anchor) {
+            if (el.nextSibling !== anchor) root.insertBefore(el, anchor);
+        } else if (el.parentNode !== root) {
+            root.appendChild(el);
         }
     }
 
     function rebuildTokensLayer() {
         var t = bootConfig.tokens || {};
-        var bg = String(t.bg || "#313338");
-        var input = String(t.input || "#383A40");
-        var accent = String(t.accent || "#E31B1B");
-        var scale = Number(t.textScale || 95);
-        var radius = String(t.radius || "8px");
         var css = ":root{" +
-            "--cb-bg:" + bg + ";" +
-            "--cb-input:" + input + ";" +
-            "--cb-accent:" + accent + ";" +
-            "--cb-text-scale:" + scale + "%;" +
-            "--cb-radius:" + radius + ";" +
+            "--cb-bg:" + (t.bg || "#313338") + ";" +
+            "--cb-input:" + (t.input || "#383A40") + ";" +
+            "--cb-accent:" + (t.accent || "#E31B1B") + ";" +
+            "--cb-text-scale:" + Number(t.textScale || 95) + "%;" +
+            "--cb-radius:" + (t.radius || "8px") + ";" +
             "}";
-        applyStyleLayer("tokens", !bootConfig.safeMode, css);
+        setStyleLayer("cb-layer-1-tokens", true, css);
     }
 
     function rebuildBaseLayer() {
-        var css =
-            "html,body,#app-mount{overscroll-behavior:contain !important;}" +
-            '[class*="chatContent_"],[class*="form_"],[class*="channelTextArea_"],[class*="scrollableContainer_"]{overflow:visible !important;}' +
-            '[class*="autocomplete_"],[class*="autocompleteInner_"]{visibility:visible !important;opacity:1 !important;max-height:45vh !important;overflow-y:auto !important;z-index:1000 !important;}' +
-            ".cb-slot-scroll-btn{position:fixed;right:14px;bottom:76px;z-index:990;height:32px;padding:0 10px;border:1px solid #262626;border-radius:4px;background:#141414;color:#FAFAFA;font-size:11px;font-weight:700;letter-spacing:0.04em;cursor:pointer;display:none;align-items:center;justify-content:center;}" +
-            ".cb-slot-scroll-btn.cb-visible{display:flex;}";
-        applyStyleLayer("base", !bootConfig.safeMode, css);
+        var combined = (compactCssEnabled && compactCssText)
+            ? (baseStaticCss + "\n" + compactCssText)
+            : baseStaticCss;
+        setStyleLayer("cb-layer-2-base", true, combined);
     }
 
-    // ---- Layer 2: Mini Webpack/Rspack Chunk & Export Wrapper (100% CSP-safe, NO eval!) ----
+    function setCompactCss(enabled, cssText) {
+        compactCssEnabled = !!enabled;
+        compactCssText = (compactCssEnabled && typeof cssText === "string") ? cssText : "";
+        rebuildBaseLayer();
+    }
+
+    function setOrientation(isLand) {
+        bootConfig.isLandscape = !!isLand;
+        if (document.documentElement) {
+            document.documentElement.setAttribute("data-cb-orientation", bootConfig.isLandscape ? "landscape" : "portrait");
+        }
+    }
+
+    function rebuildCustomCssLayer() {
+        setStyleLayer("cb-layer-5-custom", !bootConfig.safeMode && !!bootConfig.quickCss, bootConfig.quickCss || "");
+    }
+
+    // ---- Layer 2: Mini Webpack/Rspack Patcher & Flux Bridge (CSP-safe, NO eval!) ----
     var moduleCache = null;
-    var moduleCacheById = Object.create(null);
-    var propSearchCache = Object.create(null);
-    var exportHooks = [];
+    var propCache = Object.create(null);
+    var storeCache = Object.create(null);
     var chunkHookInstalled = false;
+    var exportHooks = [];
+
+    var STORE_SIGNATURES = {
+        "UserStore": ["getCurrentUser", "getUser"],
+        "ChannelStore": ["getChannel", "getDMFromUserId"],
+        "GuildStore": ["getGuild", "getGuilds"],
+        "ReadStateStore": ["getUnreadCount", "getMentionCount"],
+        "PresenceStore": ["getStatus", "getClientStatus"],
+        "PrivateChannelSortStore": ["getPrivateChannelIds"],
+        "FluxDispatcher": ["dispatch", "subscribe", "unsubscribe"],
+        "NavigationRouter": ["transitionTo", "back"]
+    };
 
     function isTelemetryUrl(urlStr) {
         if (!urlStr) return false;
         var s = String(urlStr).toLowerCase();
-        return s.indexOf("/api/v9/science") >= 0 ||
-            s.indexOf("/api/v10/science") >= 0 ||
-            s.indexOf("/api/v9/track") >= 0 ||
-            s.indexOf("/api/v10/track") >= 0 ||
-            s.indexOf("sentry.io") >= 0;
+        var i;
+        for (i = 0; i < blockedTelemetryPaths.length; i++) {
+            if (s.indexOf(blockedTelemetryPaths[i].toLowerCase()) >= 0) return true;
+        }
+        for (i = 0; i < blockedTelemetryHosts.length; i++) {
+            if (s.indexOf(blockedTelemetryHosts[i].toLowerCase()) >= 0) return true;
+        }
+        return false;
     }
 
     function captureRequire(wpRequire) {
         if (!wpRequire || !wpRequire.c) return;
         moduleCache = wpRequire.c;
-        var keys = Object.keys(moduleCache);
-        diagnostics.seenModules = keys.length;
+        diagnostics.seenModules = Object.keys(moduleCache).length;
         runExportHooks();
-    }
-
-    function applyHookToExport(hook, exp) {
-        if (!exp || (typeof exp !== "object" && typeof exp !== "function")) return;
-        if (hook.appliedSet && hook.appliedSet.indexOf(exp) >= 0) return;
-        for (var i = 0; i < hook.props.length; i++) {
-            if (!(hook.props[i] in exp)) return;
-        }
-        try {
-            hook.appliedSet.push(exp);
-            hook.wrapper(exp);
-        } catch (err) {
-            recordError("hook:" + hook.id, err);
-        }
-    }
-
-    function runExportHooks() {
-        if (!moduleCache || exportHooks.length === 0 || bootConfig.safeMode || !bootConfig.patcherEnabled) return;
-        var ids = Object.keys(moduleCache);
-        diagnostics.seenModules = ids.length;
-        for (var i = 0; i < ids.length; i++) {
-            var mod = moduleCache[ids[i]];
-            if (!mod || !mod.exports) continue;
-            var exp = mod.exports;
-            for (var h = 0; h < exportHooks.length; h++) {
-                var hook = exportHooks[h];
-                applyHookToExport(hook, exp);
-                if (exp.default) applyHookToExport(hook, exp.default);
-            }
-        }
-    }
-
-    function hookWebpackChunkArray(arr) {
-        if (!arr || typeof arr.push !== "function" || arr.__cbHooked) return arr;
-        var origPush = arr.push.bind(arr);
-        arr.__cbHooked = true;
-        arr.push = function () {
-            var res = origPush.apply(arr, arguments);
-            if (!bootConfig.safeMode && bootConfig.patcherEnabled) {
-                diagnostics.hookedChunks += 1;
-                if (diagnostics.hookedChunks === 1 || diagnostics.hookedChunks % 12 === 0) {
-                    try { probeWebpackRequire(arr); } catch (err) { recordError("chunk-probe", err); }
-                }
-            }
-            return res;
-        };
-        return arr;
+        refreshStoresDiag();
     }
 
     function probeWebpackRequire(arr) {
-        if (!arr || !arr.__cbHooked || moduleCache) return;
-        var probeId = "__cb_probe_" + Date.now();
-        arr.push([[probeId], {}, function (req) {
+        if (!arr || moduleCache) return;
+        arr.push([["__cb_p_" + Date.now()], {}, function (req) {
             captureRequire(req);
         }]);
     }
 
-    function installChunkInterceptor() {
-        if (chunkHookInstalled) return;
-        chunkHookInstalled = true;
-        try {
-            var currentVal = window.webpackChunkdiscord_app;
-            if (Array.isArray(currentVal)) {
-                hookWebpackChunkArray(currentVal);
-            }
-            Object.defineProperty(window, "webpackChunkdiscord_app", {
-                configurable: true,
-                enumerable: true,
-                get: function () { return currentVal; },
-                set: function (nextVal) {
-                    currentVal = Array.isArray(nextVal) ? hookWebpackChunkArray(nextVal) : nextVal;
-                }
-            });
-        } catch (err) {
-            // Fallback: silently operate in DOM/CSS + fetch-guard mode if property is non-configurable
-            diagnostics.cspMode = "dom-only";
-            recordError("chunk-define", err);
-        }
-    }
-
-    // ---- Lazy Cached Module Finders ----
     function ensureModuleCache() {
         if (moduleCache) return moduleCache;
         try {
@@ -378,181 +362,279 @@
         var cache = ensureModuleCache();
         if (!cache) return null;
         var ids = Object.keys(cache);
+        diagnostics.seenModules = ids.length;
         for (var i = 0; i < ids.length; i++) {
             var m = cache[ids[i]];
             if (!m || !m.exports) continue;
+            var exp = m.exports;
             try {
-                if (filterFn(m.exports)) return m.exports;
-                if (m.exports.default && filterFn(m.exports.default)) return m.exports.default;
+                if (filterFn(exp)) return exp;
+                if (exp.default && filterFn(exp.default)) return exp.default;
+                if (exp.Z && filterFn(exp.Z)) return exp.Z;
+                if (exp.ZP && filterFn(exp.ZP)) return exp.ZP;
             } catch (_e) {}
         }
         return null;
     }
 
+    function hasProps(obj, props) {
+        if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return false;
+        for (var i = 0; i < props.length; i++) {
+            if (!(props[i] in obj)) return false;
+        }
+        return true;
+    }
+
     function findByProps() {
         var props = Array.prototype.slice.call(arguments);
         if (props.length === 0) return null;
-        var cacheKey = props.join("|");
-        if (cacheKey in propSearchCache) return propSearchCache[cacheKey];
+        var key = props.join("|");
+        if (key in propCache) return propCache[key];
+        var found = findModule(function (exp) { return hasProps(exp, props); });
+        if (found) propCache[key] = found;
+        return found;
+    }
+
+    function findStore(storeName) {
+        if (!storeName) return null;
+        if (storeName in storeCache) return storeCache[storeName];
+        var sig = STORE_SIGNATURES[storeName];
         var found = findModule(function (exp) {
             if (!exp || (typeof exp !== "object" && typeof exp !== "function")) return false;
-            for (var i = 0; i < props.length; i++) {
-                if (!(props[i] in exp)) return false;
-            }
-            return true;
-        });
-        if (found) propSearchCache[cacheKey] = found;
-        return found;
-    }
-
-    function findExportedClasses(hint) {
-        if (!hint) return null;
-        var key = "cls:" + hint;
-        if (key in propSearchCache) return propSearchCache[key];
-        var h = String(hint);
-        var found = findModule(function (exp) {
-            if (!exp || typeof exp !== "object") return false;
-            if (typeof exp[h] === "string" && exp[h].indexOf(h + "_") >= 0) return true;
+            try {
+                if (typeof exp.getName === "function" && exp.getName() === storeName) return true;
+            } catch (_e) {}
+            if (sig && hasProps(exp, sig)) return true;
             return false;
         });
-        if (found) propSearchCache[key] = found;
+        if (found) {
+            storeCache[storeName] = found;
+            refreshStoresDiag();
+        }
         return found;
     }
 
-    function addExportHook(id, props, wrapper) {
+    function refreshStoresDiag() {
+        var foundList = [];
+        for (var name in STORE_SIGNATURES) {
+            if (storeCache[name]) foundList.push(name);
+        }
+        diagnostics.storesFound = foundList;
+    }
+
+    function hookExport(id, props, wrapper) {
         if (!Array.isArray(props) || typeof wrapper !== "function") return;
-        exportHooks.push({ id: id, props: props, wrapper: wrapper, appliedSet: [] });
-        if (moduleCache && !bootConfig.safeMode && bootConfig.patcherEnabled) {
-            runExportHooks();
+        exportHooks.push({ id: id, props: props, wrapper: wrapper, seen: [] });
+        if (moduleCache && !bootConfig.safeMode && bootConfig.patcherEnabled) runExportHooks();
+    }
+
+    function runExportHooks() {
+        if (!moduleCache || bootConfig.safeMode || !bootConfig.patcherEnabled) return;
+        var ids = Object.keys(moduleCache);
+        for (var i = 0; i < ids.length; i++) {
+            var exp = moduleCache[ids[i]] && moduleCache[ids[i]].exports;
+            if (!exp) continue;
+            for (var h = 0; h < exportHooks.length; h++) {
+                var hk = exportHooks[h];
+                var targets = [exp, exp.default, exp.Z, exp.ZP];
+                for (var t = 0; t < targets.length; t++) {
+                    var target = targets[t];
+                    if (!target || hk.seen.indexOf(target) >= 0) continue;
+                    if (!hasProps(target, hk.props)) continue;
+                    hk.seen.push(target);
+                    try { hk.wrapper(target); } catch (err) { recordError("hook:" + hk.id, err); }
+                }
+            }
         }
     }
 
-    // ---- Layer 4: UI Slot API (Paused automatically when collapsed) ----
-    var slots = Object.create(null);
-    var slotObserver = null;
-    var slotMountTimer = null;
-    var isFrozen = false;
-
-    function registerSlot(slotId, descriptor) {
-        if (!slotId || !descriptor || typeof descriptor.render !== "function") return;
-        slots[slotId] = descriptor;
-        scheduleSlotMount();
+    function hookChunkArray(arr) {
+        if (!arr || typeof arr.push !== "function" || arr.__cbHooked) return arr;
+        var origPush = arr.push.bind(arr);
+        arr.__cbHooked = true;
+        arr.push = function () {
+            var res = origPush.apply(arr, arguments);
+            if (!bootConfig.safeMode && bootConfig.patcherEnabled) {
+                diagnostics.hookedChunks += 1;
+                if (diagnostics.hookedChunks === 1 || diagnostics.hookedChunks % 16 === 0) {
+                    try { probeWebpackRequire(arr); } catch (_e) {}
+                }
+            }
+            return res;
+        };
+        return arr;
     }
 
-    function unmountSlot(slotId) {
-        var existing = document.querySelectorAll('[data-cordbubble-slot="' + slotId + '"]');
+    function installChunkInterceptor() {
+        if (chunkHookInstalled) return;
+        chunkHookInstalled = true;
+        try {
+            var currentVal = window.webpackChunkdiscord_app;
+            if (Array.isArray(currentVal)) hookChunkArray(currentVal);
+            Object.defineProperty(window, "webpackChunkdiscord_app", {
+                configurable: true,
+                enumerable: true,
+                get: function () { return currentVal; },
+                set: function (nextVal) {
+                    currentVal = Array.isArray(nextVal) ? hookChunkArray(nextVal) : nextVal;
+                }
+            });
+        } catch (err) {
+            diagnostics.cspMode = "dom-only";
+            recordError("chunk-define", err);
+        }
+    }
+
+    // ---- Layer 4: Unified Single-Observer UI Slot API & DOM Pass ----
+    var slots = Object.create(null);
+    var domSubscribers = [];
+    var masterObserver = null;
+    var observerTimer = null;
+    var isFrozen = false;
+
+    function registerSlot(slotName, id, renderFn) {
+        if (!slotName || !id || typeof renderFn !== "function") return;
+        slots[slotName + ":" + id] = { slotName: slotName, id: id, renderFn: renderFn };
+        scheduleDomPass();
+    }
+
+    function unregisterSlot(slotName, id) {
+        var key = slotName + ":" + id;
+        delete slots[key];
+        var existing = document.querySelectorAll('[data-cb-slot="' + key + '"]');
         for (var i = 0; i < existing.length; i++) {
             if (existing[i].parentNode) existing[i].parentNode.removeChild(existing[i]);
         }
-        delete slots[slotId];
-        refreshMountedSlotsDiag();
+        refreshSlotsDiag();
     }
 
-    function refreshMountedSlotsDiag() {
-        var list = [];
-        var els = document.querySelectorAll("[data-cordbubble-slot]");
+    function resolveSlotHost(slotName) {
+        if (slotName === "chat-toolbar") return queryFirst("chatToolbar") || queryFirst("chatRoot");
+        if (slotName === "message-input-bar") return queryFirst("composerForm") || queryFirst("composerBox");
+        if (slotName === "message-actions") return queryFirst("messageActions");
+        return queryFirst("chatRoot") || document.body;
+    }
+
+    function refreshSlotsDiag() {
+        var out = [];
+        var els = document.querySelectorAll("[data-cb-slot]");
         for (var i = 0; i < els.length; i++) {
-            var id = els[i].getAttribute("data-cordbubble-slot");
-            if (id && list.indexOf(id) < 0) list.push(id);
+            var v = els[i].getAttribute("data-cb-slot");
+            if (v && out.indexOf(v) < 0) out.push(v);
         }
-        diagnostics.mountedSlots = list;
+        diagnostics.mountedSlots = out;
     }
 
-    function mountSlots() {
+    function runDomPass() {
         if (bootConfig.safeMode || isFrozen || !document.body) return;
-        for (var slotId in slots) {
-            var desc = slots[slotId];
-            if (document.querySelector('[data-cordbubble-slot="' + slotId + '"]')) continue;
-            var host = desc.targetSelector ? querySelectorFirst(desc.targetSelector) : document.body;
+        for (var key in slots) {
+            var desc = slots[key];
+            if (document.querySelector('[data-cb-slot="' + key + '"]')) continue;
+            var host = resolveSlotHost(desc.slotName);
             if (!host) continue;
             try {
-                var el = desc.render(host);
+                var el = desc.renderFn(host);
                 if (el) {
-                    el.setAttribute("data-cordbubble-slot", slotId);
+                    el.setAttribute("data-cb-slot", key);
                     host.appendChild(el);
                 }
             } catch (err) {
-                recordError("slot:" + slotId, err);
+                recordError("slot:" + key, err);
             }
         }
-        refreshMountedSlotsDiag();
+        for (var i = 0; i < domSubscribers.length; i++) {
+            try { domSubscribers[i].fn(); } catch (err) { recordError("dom:" + domSubscribers[i].id, err); }
+        }
+        refreshSlotsDiag();
     }
 
-    function scheduleSlotMount() {
-        if (isFrozen || bootConfig.safeMode) return;
-        if (slotMountTimer) clearTimeout(slotMountTimer);
-        slotMountTimer = setTimeout(mountSlots, 250);
+    function scheduleDomPass() {
+        if (bootConfig.safeMode || isFrozen) return;
+        if (observerTimer) clearTimeout(observerTimer);
+        observerTimer = setTimeout(runDomPass, 260);
+    }
+
+    function addDomSubscriber(id, fn) {
+        removeDomSubscriber(id);
+        domSubscribers.push({ id: id, fn: fn });
+        scheduleDomPass();
+    }
+
+    function removeDomSubscriber(id) {
+        domSubscribers = domSubscribers.filter(function (s) { return s.id !== id; });
+    }
+
+    function ensureMasterObserver() {
+        if (masterObserver || bootConfig.safeMode || isFrozen || !document.body) return;
+        masterObserver = new MutationObserver(function () {
+            if (!isFrozen && !bootConfig.safeMode) scheduleDomPass();
+        });
+        // Scoped to chat root when available; falls back to shallow document.body watch
+        var rootTarget = queryFirst("messagesWrapper") || queryFirst("chatRoot") || document.body;
+        masterObserver.observe(rootTarget, { childList: true, subtree: rootTarget !== document.body });
     }
 
     function setFrozen(frozen) {
         isFrozen = !!frozen;
         if (isFrozen) {
-            if (slotMountTimer) { clearTimeout(slotMountTimer); slotMountTimer = null; }
-            if (slotObserver) { slotObserver.disconnect(); slotObserver = null; }
-        } else if (!bootConfig.safeMode && Object.keys(slots).length > 0 && document.body) {
-            ensureSlotObserver();
-            scheduleSlotMount();
+            if (observerTimer) { clearTimeout(observerTimer); observerTimer = null; }
+            if (masterObserver) { masterObserver.disconnect(); masterObserver = null; }
+        } else if (!bootConfig.safeMode && document.body) {
+            ensureMasterObserver();
+            scheduleDomPass();
         }
     }
 
-    function ensureSlotObserver() {
-        if (slotObserver || isFrozen || bootConfig.safeMode || !document.body) return;
-        slotObserver = new MutationObserver(function () {
-            if (isFrozen) return;
-            scheduleSlotMount();
-        });
-        slotObserver.observe(document.body, { childList: true, subtree: false });
-    }
-
-    // ---- Layer 2: Standardized Plugin Lifecycle ----
+    // ---- Standardized Plugin Lifecycle ----
     var plugins = Object.create(null);
     var pluginOrder = [];
-    var pluginEnabledState = Object.create(null);
+    var pluginActive = Object.create(null);
 
-    function createPluginContext(pluginId) {
+    function makePluginCtx(id) {
         return {
-            pluginId: pluginId,
+            id: id,
             config: bootConfig,
             selectors: SELECTORS,
-            query: querySelectorFirst,
-            queryAll: querySelectorAllKey,
+            query: queryFirst,
+            queryAll: queryAll,
             findModule: findModule,
             findByProps: findByProps,
-            findExportedClasses: findExportedClasses,
-            hookExport: function (props, fn) { addExportHook(pluginId, props, fn); },
-            registerSlot: registerSlot,
-            unmountSlot: unmountSlot,
+            findStore: findStore,
+            hookExport: function (props, fn) { hookExport(id, props, fn); },
+            registerSlot: function (slotName, slotId, fn) { registerSlot(slotName, slotId, fn); },
+            unregisterSlot: function (slotName, slotId) { unregisterSlot(slotName, slotId); },
+            addDomPass: function (fn) { addDomSubscriber(id, fn); },
+            removeDomPass: function () { removeDomSubscriber(id); },
             isTelemetryUrl: isTelemetryUrl,
-            recordError: function (e) { recordError("plugin:" + pluginId, e); }
+            postToNative: bridgePost,
+            recordError: function (e) { recordError("plugin:" + id, e); }
         };
     }
 
     function registerPlugin(def) {
-        if (!def || !def.id) return false;
-        if (plugins[def.id]) return true;
+        if (!def || !def.id || plugins[def.id]) return false;
         plugins[def.id] = def;
         pluginOrder.push(def.id);
-        var wanted = (def.id in bootConfig.plugins) ? !!bootConfig.plugins[def.id] : !!def.defaultEnabled;
-        pluginEnabledState[def.id] = false;
-        if (wanted && !bootConfig.safeMode) {
-            enablePlugin(def.id);
-        }
+        pluginActive[def.id] = false;
+        diagnostics.pluginStatus[def.id] = "missed";
+        var want = (def.id in bootConfig.enabledPlugins) ? !!bootConfig.enabledPlugins[def.id] : !!def.defaultEnabled;
+        if (want && !bootConfig.safeMode) enablePlugin(def.id);
         return true;
     }
 
     function enablePlugin(id) {
         var def = plugins[id];
-        if (!def || pluginEnabledState[id] || bootConfig.safeMode) return false;
+        if (!def || pluginActive[id] || bootConfig.safeMode) return false;
         if (diagnostics.autoDisabledPlugins.indexOf(id) >= 0) return false;
         try {
-            if (typeof def.onMount === "function") {
-                def.onMount(createPluginContext(id));
-            }
-            pluginEnabledState[id] = true;
+            if (typeof def.onMount === "function") def.onMount(makePluginCtx(id));
+            pluginActive[id] = true;
+            diagnostics.pluginStatus[id] = "matched";
             rebuildPluginStyles();
             refreshActivePluginsDiag();
             return true;
         } catch (err) {
+            diagnostics.pluginStatus[id] = "error";
             diagnostics.autoDisabledPlugins.push(id);
             recordError("mount:" + id, err);
             return false;
@@ -561,15 +643,18 @@
 
     function disablePlugin(id) {
         var def = plugins[id];
-        if (!def || !pluginEnabledState[id]) return false;
+        if (!def || !pluginActive[id]) {
+            diagnostics.pluginStatus[id] = "off";
+            return false;
+        }
         try {
-            if (typeof def.onUnmount === "function") {
-                def.onUnmount();
-            }
+            if (typeof def.onUnmount === "function") def.onUnmount();
         } catch (err) {
             recordError("unmount:" + id, err);
         }
-        pluginEnabledState[id] = false;
+        removeDomSubscriber(id);
+        pluginActive[id] = false;
+        diagnostics.pluginStatus[id] = "off";
         rebuildPluginStyles();
         refreshActivePluginsDiag();
         return true;
@@ -577,253 +662,696 @@
 
     function rebuildPluginStyles() {
         if (bootConfig.safeMode) {
-            applyStyleLayer("plugin-overrides", false, "");
+            setStyleLayer("cb-layer-4-plugins", false, "");
             return;
         }
-        var chunks = [];
+        var buf = [];
         for (var i = 0; i < pluginOrder.length; i++) {
             var id = pluginOrder[i];
-            if (!pluginEnabledState[id]) continue;
+            if (!pluginActive[id]) continue;
             var def = plugins[id];
-            if (def && typeof def.styles === "string" && def.styles.trim().length > 0) {
-                chunks.push("/* plugin:" + id + " */\n" + def.styles);
+            if (def && typeof def.styles === "string" && def.styles.trim()) {
+                buf.push("/* " + id + " */\n" + def.styles);
             }
         }
-        applyStyleLayer("plugin-overrides", chunks.length > 0, chunks.join("\n"));
+        setStyleLayer("cb-layer-4-plugins", buf.length > 0, buf.join("\n"));
     }
 
     function refreshActivePluginsDiag() {
-        var active = [];
+        var arr = [];
         for (var i = 0; i < pluginOrder.length; i++) {
-            var id = pluginOrder[i];
-            if (pluginEnabledState[id]) active.push(id);
+            if (pluginActive[pluginOrder[i]]) arr.push(pluginOrder[i]);
         }
-        diagnostics.activePlugins = active;
+        diagnostics.activePlugins = arr;
     }
 
     function enterSafeMode(reason) {
         bootConfig.safeMode = true;
         diagnostics.safeMode = true;
-        for (var i = 0; i < pluginOrder.length; i++) {
-            disablePlugin(pluginOrder[i]);
-        }
-        applyStyleLayer("tokens", false, "");
-        applyStyleLayer("base", false, "");
-        applyStyleLayer("compact", false, "");
-        applyStyleLayer("dynamic-ui", false, "");
-        applyStyleLayer("plugin-overrides", false, "");
-        if (slotObserver) { slotObserver.disconnect(); slotObserver = null; }
-        postCoreDiag(reason || "safe_mode");
+        for (var i = 0; i < pluginOrder.length; i++) disablePlugin(pluginOrder[i]);
+        setStyleLayer("cb-layer-4-plugins", false, "");
+        setStyleLayer("cb-layer-5-custom", false, "");
+        if (masterObserver) { masterObserver.disconnect(); masterObserver = null; }
+        bridgePost({ type: "core_diag", reason: reason || "safe_mode", diagnostics: buildDiagnostics() });
     }
 
     function applyConfig(nextRaw) {
         if (!nextRaw || typeof nextRaw !== "object") return;
-        bootConfig = mergeConfig(bootConfig, nextRaw);
+        bootConfig = mergeBootConfig(bootConfig, nextRaw);
         diagnostics.safeMode = !!bootConfig.safeMode;
         diagnostics.patcherEnabled = !!bootConfig.patcherEnabled;
+        if (bootConfig.otaRules) applyRemoteRules(bootConfig.otaRules);
+
+        rebuildTokensLayer();
+        rebuildBaseLayer();
 
         if (bootConfig.safeMode) {
             enterSafeMode("config_safe_mode");
             return;
         }
 
-        rebuildTokensLayer();
-        rebuildBaseLayer();
-
+        rebuildCustomCssLayer();
         for (var i = 0; i < pluginOrder.length; i++) {
             var id = pluginOrder[i];
             var def = plugins[id];
-            var want = (id in bootConfig.plugins) ? !!bootConfig.plugins[id] : !!def.defaultEnabled;
-            if (want && !pluginEnabledState[id]) {
-                enablePlugin(id);
-            } else if (!want && pluginEnabledState[id]) {
-                disablePlugin(id);
-            } else if (want && pluginEnabledState[id] && typeof def.onConfigChange === "function") {
+            var want = (id in bootConfig.enabledPlugins) ? !!bootConfig.enabledPlugins[id] : !!def.defaultEnabled;
+            if (want && !pluginActive[id]) enablePlugin(id);
+            else if (!want && pluginActive[id]) disablePlugin(id);
+            else if (want && pluginActive[id] && typeof def.onConfigChange === "function") {
                 try { def.onConfigChange(bootConfig); } catch (err) { recordError("cfg:" + id, err); }
             }
         }
         rebuildPluginStyles();
-        ensureSlotObserver();
-        scheduleSlotMount();
+        ensureMasterObserver();
+        scheduleDomPass();
     }
 
-    // ---- Built-in Lightweight Client-Only Plugins (ZERO token/REST spoofing!) ----
-    var origFetch = null;
-    var origSendBeacon = null;
+    // =========================================================================
+    // 15 CORE STAGE-1 PLUGINS (100% REAL CODE — NO STUBS, NO SELF-BOT, NO TOKEN)
+    // =========================================================================
 
+    // --- Group 1: Performance, RAM & Battery ---
+
+    // 1. NoHeavyCosmetics (default ON)
     registerPlugin({
-        id: "no-telemetry",
-        name: "Chặn dữ liệu đo lường",
-        description: "Chặn yêu cầu telemetry (/science, /track, sentry.io) phía trình duyệt.",
+        id: "NoHeavyCosmetics",
+        name: "Tắt hiệu ứng trang trí nặng",
+        description: "Tắt Avatar Decorations, Profile Effects, Nameplates, Super Reactions, Confetti.",
+        category: "performance",
+        defaultEnabled: true,
+        styles:
+            '[class*="avatarDecoration_"],[class*="profileEffects_"],[class*="nameplate_"],' +
+            '[class*="confetti_"],[class*="reactionInner_"] [class*="burstGlow_"],' +
+            '[class*="effect_"][class*="background_"],[class*="banner_"] video{display:none !important;}' +
+            '*,*::before,*::after{backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;text-shadow:none !important;}'
+    });
+
+    // 2. ZeroClutterUI (default ON)
+    registerPlugin({
+        id: "ZeroClutterUI",
+        name: "Ẩn nút Nitro và quảng cáo",
+        description: "Ẩn Gift Nitro, Nitro Shop, Quests, Merch, gợi ý nâng cấp và Active Now.",
+        category: "performance",
+        defaultEnabled: true,
+        styles:
+            '[aria-label="Send a gift"],button[aria-label*="gift" i],' +
+            'a[href="/store"],a[href="/shop"],a[href="/quest-home"],' +
+            '[class*="nowPlayingColumn_"],[class*="upsellBanner_"],' +
+            '[class*="nitroUpsell_"],[class*="premiumBanner_"],' +
+            '[class*="shopButton_"]{display:none !important;}'
+    });
+
+    // 3. SmartMediaDownscaler (default ON)
+    registerPlugin({
+        id: "SmartMediaDownscaler",
+        name: "Thu nhỏ ảnh đại diện & biểu cảm",
+        description: "Ép avatar/emoji trong khung chat về .webp tĩnh ?size=64, giữ ảnh gốc khi mở xem full.",
         category: "performance",
         defaultEnabled: true,
         onMount: function (ctx) {
-            if (!ctx.config.telemetryBlockEnabled) return;
+            ctx.addDomPass(function () {
+                var imgs = document.querySelectorAll(
+                    '[class*="messagesWrapper_"] img[src*="cdn.discordapp.com/avatars/"],' +
+                    '[class*="messagesWrapper_"] img[src*="cdn.discordapp.com/emojis/"],' +
+                    '[class*="membersWrap_"] img[src*="cdn.discordapp.com/avatars/"]'
+                );
+                for (var i = 0; i < imgs.length; i++) {
+                    var img = imgs[i];
+                    if (img.dataset.cbScaled === "1") continue;
+                    var src = img.getAttribute("src") || "";
+                    if (!src) continue;
+                    var next = src.replace(/\.(gif|png|jpg|jpeg)(\?|$)/i, ".webp$2");
+                    if (next.indexOf("size=") >= 0) next = next.replace(/size=\d+/i, "size=64");
+                    else next += (next.indexOf("?") >= 0 ? "&" : "?") + "size=64";
+                    if (next !== src) img.setAttribute("src", next);
+                    img.loading = "lazy";
+                    img.decoding = "async";
+                    img.dataset.cbScaled = "1";
+                }
+            });
+        }
+    });
+
+    // 4. NoAutoPlayMedia (default ON)
+    var mediaClickRef = null;
+    registerPlugin({
+        id: "NoAutoPlayMedia",
+        name: "Tắt tự chạy ảnh động & video",
+        description: "Dừng tự phát GIF/video/sticker động trong khung chat, chạm vào mới phát.",
+        category: "performance",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var vids = document.querySelectorAll('[class*="messagesWrapper_"] video');
+                for (var i = 0; i < vids.length; i++) {
+                    var v = vids[i];
+                    if (v.dataset.cbPausedInit === "1") continue;
+                    v.removeAttribute("autoplay");
+                    v.preload = "none";
+                    try { v.pause(); } catch (_e) {}
+                    v.dataset.cbPausedInit = "1";
+                }
+            });
+            if (!mediaClickRef) {
+                mediaClickRef = function (ev) {
+                    var target = ev.target;
+                    if (target && target.tagName === "VIDEO" && target.closest('[class*="messagesWrapper_"]')) {
+                        try {
+                            if (target.paused) {
+                                var p = target.play();
+                                if (p && p.catch) p.catch(function () {});
+                            } else {
+                                target.pause();
+                            }
+                        } catch (_e) {}
+                    }
+                };
+                document.addEventListener("click", mediaClickRef, true);
+            }
+        },
+        onUnmount: function () {
+            if (mediaClickRef) {
+                document.removeEventListener("click", mediaClickRef, true);
+                mediaClickRef = null;
+            }
+        }
+    });
+
+    // 5. LiteEmbeds (default OFF)
+    registerPlugin({
+        id: "LiteEmbeds",
+        name: "Rút gọn khung video nhúng",
+        description: "Đổi iframe YouTube/Spotify/TikTok nặng thành thẻ gọn nhẹ, bấm mới mở.",
+        category: "performance",
+        defaultEnabled: false,
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var iframes = document.querySelectorAll(
+                    '[class*="messagesWrapper_"] iframe[src*="youtube"],' +
+                    '[class*="messagesWrapper_"] iframe[src*="youtu.be"],' +
+                    '[class*="messagesWrapper_"] iframe[src*="spotify"],' +
+                    '[class*="messagesWrapper_"] iframe[src*="tiktok"]'
+                );
+                for (var i = 0; i < iframes.length; i++) {
+                    var fr = iframes[i];
+                    if (fr.dataset.cbLite === "1" || !fr.parentNode) continue;
+                    var src = fr.getAttribute("src") || "";
+                    var title = fr.getAttribute("title") || "Nội dung nhúng";
+                    var host = "media";
+                    try { host = new URL(src).hostname.replace(/^www\./, ""); } catch (_e) {}
+
+                    var card = document.createElement("div");
+                    card.className = "cb-lite-embed";
+                    var meta = document.createElement("div");
+                    meta.className = "cb-lite-embed-meta";
+                    var hEl = document.createElement("span");
+                    hEl.className = "cb-lite-embed-host";
+                    hEl.textContent = host;
+                    var tEl = document.createElement("span");
+                    tEl.className = "cb-lite-embed-hint";
+                    tEl.textContent = title;
+                    meta.appendChild(hEl);
+                    meta.appendChild(tEl);
+                    var btn = document.createElement("span");
+                    btn.className = "cb-lite-embed-btn";
+                    btn.textContent = "MỞ";
+                    card.appendChild(meta);
+                    card.appendChild(btn);
+
+                    (function (iframeEl, cardEl, targetUrl) {
+                        cardEl.addEventListener("click", function () {
+                            try {
+                                window.open(targetUrl, "_blank", "noopener");
+                            } catch (_e) {
+                                iframeEl.style.display = "";
+                                if (cardEl.parentNode) cardEl.parentNode.removeChild(cardEl);
+                            }
+                        });
+                    })(fr, card, src);
+
+                    fr.dataset.cbLite = "1";
+                    fr.style.display = "none";
+                    fr.parentNode.insertBefore(card, fr);
+                }
+            });
+        },
+        onUnmount: function () {
+            var cards = document.querySelectorAll(".cb-lite-embed");
+            for (var i = 0; i < cards.length; i++) {
+                if (cards[i].parentNode) cards[i].parentNode.removeChild(cards[i]);
+            }
+            var hidden = document.querySelectorAll('iframe[data-cb-lite="1"]');
+            for (var j = 0; j < hidden.length; j++) {
+                hidden[j].style.display = "";
+                hidden[j].removeAttribute("data-cb-lite");
+            }
+        }
+    });
+
+    // 6. NoClientTelemetry (default ON)
+    var origFetch = null;
+    var origBeacon = null;
+    registerPlugin({
+        id: "NoClientTelemetry",
+        name: "Chặn gửi dữ liệu đo lường",
+        description: "Vô hiệu hóa tracking/analytics phía client (/science, /track, sentry.io).",
+        category: "performance",
+        defaultEnabled: true,
+        onMount: function () {
             if (window.fetch && !origFetch) {
                 origFetch = window.fetch.bind(window);
                 window.fetch = function (input, init) {
                     var url = (typeof input === "string") ? input : (input && input.url ? input.url : "");
-                    if (bootConfig.telemetryBlockEnabled && !bootConfig.safeMode && isTelemetryUrl(url)) {
+                    if (!bootConfig.safeMode && isTelemetryUrl(url)) {
                         diagnostics.telemetryBlocked += 1;
                         return Promise.resolve(new Response("", { status: 204, statusText: "No Content" }));
                     }
                     return origFetch(input, init);
                 };
             }
-            if (navigator && typeof navigator.sendBeacon === "function" && !origSendBeacon) {
-                origSendBeacon = navigator.sendBeacon.bind(navigator);
+            if (navigator && typeof navigator.sendBeacon === "function" && !origBeacon) {
+                origBeacon = navigator.sendBeacon.bind(navigator);
                 navigator.sendBeacon = function (url, data) {
-                    if (bootConfig.telemetryBlockEnabled && !bootConfig.safeMode && isTelemetryUrl(url)) {
+                    if (!bootConfig.safeMode && isTelemetryUrl(url)) {
                         diagnostics.telemetryBlocked += 1;
                         return true;
                     }
-                    return origSendBeacon(url, data);
+                    return origBeacon(url, data);
                 };
             }
         },
         onUnmount: function () {
             if (origFetch) { window.fetch = origFetch; origFetch = null; }
-            if (origSendBeacon && navigator) { navigator.sendBeacon = origSendBeacon; origSendBeacon = null; }
+            if (origBeacon && navigator) { navigator.sendBeacon = origBeacon; origBeacon = null; }
         }
     });
 
-    registerPlugin({
-        id: "gaming-motion-kill",
-        name: "Giảm hiệu ứng chơi game",
-        description: "Tắt hiệu ứng động nặng, blur, đổ bóng và video banner (không dùng content-visibility).",
-        category: "performance",
-        defaultEnabled: true,
-        styles:
-            '*,*::before,*::after{backdrop-filter:none !important;-webkit-backdrop-filter:none !important;box-shadow:none !important;text-shadow:none !important;transition:none !important;animation-duration:0.001ms !important;animation-iteration-count:1 !important;}' +
-            '[class*="profileEffects_"],[class*="banner_"] video{display:none !important;}'
-    });
+    // --- Group 2: Zalo/Vencord UI via Flux Stores ---
 
+    // 7. TrueBubbleLayout (default OFF)
     registerPlugin({
-        id: "media-clamp",
-        name: "Thu gọn ảnh & video",
-        description: "Giới hạn chiều cao ảnh/video trong đoạn chat ở 220px, vẫn phóng to đầy đủ khi chạm.",
-        category: "performance",
-        defaultEnabled: true,
-        styles:
-            '[class*="messagesWrapper_"] [class*="imageWrapper_"],' +
-            '[class*="messagesWrapper_"] [class*="mediaAttachmentsContainer_"] img,' +
-            '[class*="messagesWrapper_"] [class*="mediaAttachmentsContainer_"] video,' +
-            '[class*="messagesWrapper_"] [class*="embedMedia_"],' +
-            '[class*="messagesWrapper_"] [class*="embedImage_"]{max-height:220px !important;width:auto !important;object-fit:contain !important;}'
-    });
-
-    registerPlugin({
-        id: "clean-composer",
-        name: "Bảo vệ thanh gõ & lệnh /",
-        description: "Giữ popup gợi ý lệnh / và thanh bot hiển thị đầy đủ trên màn hình nhỏ.",
-        category: "ui",
-        defaultEnabled: true,
-        styles:
-            '[class*="autocomplete_"],[class*="autocompleteInner_"]{display:block !important;visibility:visible !important;opacity:1 !important;max-height:45vh !important;overflow-y:auto !important;overflow-x:hidden !important;z-index:1000 !important;}' +
-            '[class*="autocomplete_"] [class*="rail_"]{display:flex !important;visibility:visible !important;opacity:1 !important;}'
-    });
-
-    registerPlugin({
-        id: "compact-header",
-        name: "Ẩn thanh tiêu đề Discord",
-        description: "Ẩn thanh đầu trang bị trùng lặp ở cả bản điện thoại lẫn máy tính.",
-        category: "ui",
-        defaultEnabled: true,
-        styles:
-            '[class*="chat_"] > section[class*="title_"],' +
-            '[class*="container_"] > section[class*="title_"][aria-label],' +
-            '[class*="subtitleContainer_"] > section[class*="title_"],' +
-            'header[class*="mobileHeader_"],' +
-            '[class*="page_"] > [class*="titleBar_"],' +
-            '[class*="headerBar_"][role="banner"],' +
-            '[class*="chat_"] [role="banner"]{display:none !important;height:0 !important;min-height:0 !important;overflow:hidden !important;}'
-    });
-
-    registerPlugin({
-        id: "focus-chat",
-        name: "Chỉ hiện khung tin nhắn",
-        description: "Ẩn cột danh sách máy chủ và thành viên để ưu tiên 100% bề rộng cho tin nhắn.",
+        id: "TrueBubbleLayout",
+        name: "Tin nhắn bong bóng kiểu Zalo",
+        description: "Đọc UserStore đẩy tin của mình sang phải, tin người khác sang trái.",
         category: "ui",
         defaultEnabled: false,
         styles:
-            '[class*="base_"] > [class*="content_"] > nav[class*="guilds_"],' +
-            '[class*="app_"] > div > nav[class*="guilds_"],' +
-            '[class*="base_"] > [class*="content_"] > [class*="sidebar_"],' +
-            '[class*="base_"] > [class*="content_"] > div > [class*="sidebar_"],' +
-            '[class*="chat_"] > [class*="content_"] > [class*="membersWrap_"],' +
-            '[class*="chat_"] [class*="membersWrap_"]{display:none !important;width:0 !important;min-width:0 !important;visibility:hidden !important;}'
-    });
-
-    registerPlugin({
-        id: "hide-avatars",
-        name: "Ẩn ảnh đại diện tin nhắn",
-        description: "Tăng không gian đọc chữ trên khung nhỏ.",
-        category: "ui",
-        defaultEnabled: false,
-        styles:
-            '[class*="messagesWrapper_"] img[class*="avatar_"],' +
-            '[class*="messagesWrapper_"] [class*="avatarDecoration_"]{display:none !important;}' +
-            '[class*="messagesWrapper_"] [class*="cozy_"][class*="wrapper_"]{padding-left:12px !important;}' +
-            '[class*="messagesWrapper_"] [class*="contents_"]{margin-left:0 !important;}'
-    });
-
-    var scrollListenerRef = null;
-    registerPlugin({
-        id: "quick-scroll-btn",
-        name: "Nút cuộn nhanh xuống đáy",
-        description: "Hiện nút tối giản ở góc dưới khung chat khi bạn cuộn lên đọc tin cũ.",
-        category: "utility",
-        defaultEnabled: true,
+            '[data-cb-self="true"] [class*="contents_"],' +
+            '[data-cb-self="false"] [class*="contents_"]{display:flex !important;flex-direction:column !important;}' +
+            '[data-cb-self="true"] [class*="messageContent_"]{align-self:flex-end !important;background:#1E293B !important;border:1px solid #334155 !important;border-radius:10px 10px 3px 10px !important;padding:6px 10px !important;max-width:84% !important;margin-left:auto !important;}' +
+            '[data-cb-self="false"] [class*="messageContent_"]{align-self:flex-start !important;background:#141414 !important;border:1px solid #262626 !important;border-radius:10px 10px 10px 3px !important;padding:6px 10px !important;max-width:84% !important;}' +
+            '[data-cb-self="true"] [class*="header_"]{text-align:right !important;margin-left:auto !important;}',
         onMount: function (ctx) {
-            ctx.registerSlot("quick-scroll-bottom", {
-                targetSelector: "chatRoot",
-                render: function () {
-                    var btn = document.createElement("button");
-                    btn.type = "button";
-                    btn.className = "cb-slot-scroll-btn";
-                    btn.textContent = "MỚI NHẤT";
-                    btn.addEventListener("click", function () {
-                        var sc = querySelectorFirst("scroller");
-                        if (sc) sc.scrollTop = sc.scrollHeight;
-                    });
-                    if (!scrollListenerRef) {
-                        scrollListenerRef = function () {
-                            if (isFrozen) return;
-                            var activeBtn = document.querySelector('[data-cordbubble-slot="quick-scroll-bottom"]');
-                            if (!activeBtn) return;
-                            var sc = querySelectorFirst("scroller");
-                            if (!sc) return;
-                            var dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-                            if (dist > 280) activeBtn.classList.add("cb-visible");
-                            else activeBtn.classList.remove("cb-visible");
-                        };
-                        document.addEventListener("scroll", scrollListenerRef, { capture: true, passive: true });
+            var lastAuthorSelf = false;
+            ctx.addDomPass(function () {
+                var userStore = ctx.findStore("UserStore");
+                var me = null;
+                try { me = userStore && userStore.getCurrentUser ? userStore.getCurrentUser() : null; } catch (_e) {}
+                var myName = me ? (me.globalName || me.username || "") : "";
+                var myId = me ? String(me.id || "") : "";
+                if (!myName && !myId) return;
+
+                var items = ctx.queryAll("messageItem");
+                for (var i = 0; i < items.length; i++) {
+                    var el = items[i];
+                    var authorEl = el.querySelector('[class*="username_"]');
+                    if (authorEl) {
+                        var txt = (authorEl.textContent || "").trim();
+                        var authorImg = el.querySelector('img[src*="/avatars/"]');
+                        var imgMatch = !!(myId && authorImg && (authorImg.src || "").indexOf("/avatars/" + myId + "/") >= 0);
+                        lastAuthorSelf = imgMatch || (!!myName && txt === myName);
                     }
-                    return btn;
+                    el.setAttribute("data-cb-self", lastAuthorSelf ? "true" : "false");
                 }
             });
         },
         onUnmount: function () {
-            if (scrollListenerRef) {
-                document.removeEventListener("scroll", scrollListenerRef, true);
-                scrollListenerRef = null;
-            }
-            unmountSlot("quick-scroll-bottom");
+            var tagged = document.querySelectorAll("[data-cb-self]");
+            for (var i = 0; i < tagged.length; i++) tagged[i].removeAttribute("data-cb-self");
         }
     });
 
-    function buildDiagnosticsSnapshot() {
+    // 8. LandscapeGamingHUD (default ON when landscape)
+    var landscapeHudStyle =
+        'html[data-cb-orientation="landscape"] [class*="message_"]{padding-top:1px !important;padding-bottom:1px !important;margin-top:1px !important;}' +
+        'html[data-cb-orientation="landscape"] [class*="messageContent_"],html[data-cb-orientation="landscape"] [class*="markup_"]{font-size:92% !important;line-height:1.25 !important;}' +
+        'html[data-cb-orientation="landscape"] [class*="scrollerContent_"]{padding-bottom:18px !important;}';
+    registerPlugin({
+        id: "LandscapeGamingHUD",
+        name: "Giao diện gọn khi xoay ngang",
+        description: "Gom gọn dòng tin nhắn khi chơi game màn hình ngang cùng thanh bên đóng mở.",
+        category: "ui",
+        defaultEnabled: true,
+        styles: landscapeHudStyle,
+        onMount: function () {
+            if (document.documentElement) {
+                document.documentElement.setAttribute("data-cb-orientation", bootConfig.isLandscape ? "landscape" : "portrait");
+            }
+        },
+        onConfigChange: function (cfg) {
+            if (document.documentElement) {
+                document.documentElement.setAttribute("data-cb-orientation", cfg.isLandscape ? "landscape" : "portrait");
+            }
+        }
+    });
+
+    // 9. RoleColorEverywhere (default ON)
+    registerPlugin({
+        id: "RoleColorEverywhere",
+        name: "Hiện màu vai trò ở khung trả lời",
+        description: "Đồng bộ màu tên theo vai trò ở trích dẫn Reply và danh sách thành viên.",
+        category: "ui",
+        defaultEnabled: true,
+        styles:
+            '[class*="repliedMessage_"] [class*="username_"]{font-weight:700 !important;}',
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var colorMap = Object.create(null);
+                var names = document.querySelectorAll('[class*="messagesWrapper_"] [class*="username_"]');
+                for (var i = 0; i < names.length; i++) {
+                    var n = names[i];
+                    var key = (n.textContent || "").trim();
+                    var col = n.style && n.style.color;
+                    if (key && col && col !== "inherit") colorMap[key] = col;
+                }
+                var replies = document.querySelectorAll('[class*="repliedMessage_"] [class*="username_"]');
+                for (var j = 0; j < replies.length; j++) {
+                    var r = replies[j];
+                    var rKey = (r.textContent || "").trim().replace(/^@/, "");
+                    if (rKey && colorMap[rKey] && (!r.style || !r.style.color)) {
+                        r.style.color = colorMap[rKey];
+                    }
+                }
+            });
+        }
+    });
+
+    // 10. PlatformIndicators (default OFF)
+    registerPlugin({
+        id: "PlatformIndicators",
+        name: "Hiện biểu tượng thiết bị người gửi",
+        description: "Đọc PresenceStore gắn nhãn PC / Web / Mobile nhỏ cạnh tên người gửi.",
+        category: "ui",
+        defaultEnabled: false,
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var presenceStore = ctx.findStore("PresenceStore");
+                if (!presenceStore || typeof presenceStore.getClientStatus !== "function") return;
+                var headers = ctx.queryAll("messageHeader");
+                for (var i = 0; i < headers.length; i++) {
+                    var h = headers[i];
+                    if (h.querySelector(".cb-platform-badge")) continue;
+                    var item = h.closest('[id^="chat-messages-"]');
+                    var img = item ? item.querySelector('img[src*="/avatars/"]') : null;
+                    var m = img ? (img.src || "").match(/\/avatars\/(\d+)\//) : null;
+                    if (!m) continue;
+                    var st = null;
+                    try { st = presenceStore.getClientStatus(m[1]); } catch (_e) {}
+                    if (!st) continue;
+                    var label = st.mobile ? "DT" : (st.desktop ? "PC" : (st.web ? "WEB" : ""));
+                    if (!label) continue;
+                    var badge = document.createElement("span");
+                    badge.className = "cb-platform-badge";
+                    badge.textContent = label;
+                    h.appendChild(badge);
+                }
+            });
+        },
+        onUnmount: function () {
+            var bs = document.querySelectorAll(".cb-platform-badge");
+            for (var i = 0; i < bs.length; i++) {
+                if (bs[i].parentNode) bs[i].parentNode.removeChild(bs[i]);
+            }
+        }
+    });
+
+    // --- Group 3: Android Native ↔ Flux Bridge Privileges ---
+
+    // 11. InstantFluxNavigation (default ON)
+    registerPlugin({
+        id: "InstantFluxNavigation",
+        name: "Chuyển kênh tức thì không tải lại",
+        description: "Gọi NavigationRouter.transitionTo('/channels/...') 0ms khi chạm tab ghim.",
+        category: "system",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            window.__cbFluxNavigate = function (targetPath) {
+                if (!targetPath || typeof targetPath !== "string") return false;
+                var cleanPath = targetPath;
+                var idx = cleanPath.indexOf("/channels");
+                if (idx >= 0) cleanPath = cleanPath.substring(idx);
+                if (cleanPath.charAt(0) !== "/") return false;
+                try {
+                    var router = ctx.findStore("NavigationRouter") || ctx.findByProps("transitionTo");
+                    if (router && typeof router.transitionTo === "function") {
+                        router.transitionTo(cleanPath);
+                        return true;
+                    }
+                } catch (err) {
+                    ctx.recordError(err);
+                }
+                return false;
+            };
+        },
+        onUnmount: function () {
+            try { delete window.__cbFluxNavigate; } catch (_e) {}
+        }
+    });
+
+    // 12. RealtimeDispatcherBridge (default ON)
+    var fluxSubscribed = false;
+    var activeDispatcherRef = null;
+    var onFluxMsg = null;
+    var onFluxAck = null;
+
+    registerPlugin({
+        id: "RealtimeDispatcherBridge",
+        name: "Đồng bộ tin mới trực tiếp",
+        description: "Nghe FluxDispatcher (MESSAGE_CREATE, MESSAGE_ACK) + ReadStateStore.",
+        category: "system",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            var attach = function () {
+                if (fluxSubscribed) return;
+                var dispatcher = ctx.findStore("FluxDispatcher");
+                var userStore = ctx.findStore("UserStore");
+                var channelStore = ctx.findStore("ChannelStore");
+                var readStore = ctx.findStore("ReadStateStore");
+                if (!dispatcher || typeof dispatcher.subscribe !== "function") return;
+
+                onFluxMsg = function (ev) {
+                    try {
+                        var msg = ev && ev.message;
+                        if (!msg || !msg.channel_id) return;
+                        var me = (userStore && userStore.getCurrentUser) ? userStore.getCurrentUser() : null;
+                        if (me && msg.author && String(msg.author.id) === String(me.id)) return;
+                        var ch = (channelStore && channelStore.getChannel) ? channelStore.getChannel(msg.channel_id) : null;
+                        var guildId = (ch && ch.guild_id) ? String(ch.guild_id) : "@me";
+                        var sender = (msg.author && (msg.author.global_name || msg.author.username)) || (ch && ch.name) || "Discord";
+                        var body = String(msg.content || "").trim() || (msg.attachments && msg.attachments.length ? "Đã gửi tệp đính kèm" : "Tin nhắn mới");
+                        var unread = (readStore && readStore.getUnreadCount) ? Number(readStore.getUnreadCount(msg.channel_id) || 0) : 0;
+                        var mentioned = !!(me && Array.isArray(msg.mentions) && msg.mentions.some(function (u) { return String(u.id) === String(me.id); }));
+                        ctx.postToNative({
+                            type: "flux_message",
+                            channelId: String(msg.channel_id),
+                            path: "/channels/" + guildId + "/" + String(msg.channel_id),
+                            title: sender,
+                            body: body.slice(0, 180),
+                            unread: unread,
+                            mentioned: mentioned
+                        });
+                        if (mentioned && bootConfig.enabledPlugins["HapticBridge"]) {
+                            ctx.postToNative({ type: "haptic", kind: "mention" });
+                        }
+                    } catch (_e) {}
+                };
+
+                onFluxAck = function (ev) {
+                    try {
+                        var chId = ev && ev.channelId;
+                        var totalUnread = 0;
+                        if (readStore && typeof readStore.getTotalMentionCount === "function") {
+                            totalUnread = Number(readStore.getTotalMentionCount() || 0);
+                        }
+                        ctx.postToNative({
+                            type: "flux_unread",
+                            channelId: chId ? String(chId) : "",
+                            count: totalUnread,
+                            hasDot: totalUnread > 0
+                        });
+                    } catch (_e) {}
+                };
+
+                dispatcher.subscribe("MESSAGE_CREATE", onFluxMsg);
+                dispatcher.subscribe("MESSAGE_ACK", onFluxAck);
+                activeDispatcherRef = dispatcher;
+                fluxSubscribed = true;
+            };
+            attach();
+            // Retry lazily when chunks settle
+            if (!fluxSubscribed) {
+                setTimeout(attach, 4000);
+                setTimeout(attach, 10000);
+            }
+        },
+        onUnmount: function () {
+            if (fluxSubscribed && activeDispatcherRef) {
+                try {
+                    if (onFluxMsg) activeDispatcherRef.unsubscribe("MESSAGE_CREATE", onFluxMsg);
+                    if (onFluxAck) activeDispatcherRef.unsubscribe("MESSAGE_ACK", onFluxAck);
+                } catch (_e) {}
+            }
+            fluxSubscribed = false;
+            activeDispatcherRef = null;
+            onFluxMsg = null;
+            onFluxAck = null;
+        }
+    });
+
+    // 13. NativeMarkAsRead (default ON)
+    var scrollBtnBoundScroller = null;
+    var scrollBtnHandler = null;
+    registerPlugin({
+        id: "NativeMarkAsRead",
+        name: "Nút đánh dấu đã đọc nhanh",
+        description: "Đánh dấu đã đọc kênh đang mở chỉ với 1 chạm từ thanh Native.",
+        category: "utility",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            window.__cbMarkCurrentRead = function () {
+                try {
+                    var btn = document.querySelector('[aria-label*="Mark As Read" i], [aria-label*="Mark as read" i], button[class*="markAsRead_"]');
+                    if (btn) {
+                        btn.click();
+                        return true;
+                    }
+                    var sc = ctx.query("scroller");
+                    if (sc) sc.scrollTop = sc.scrollHeight;
+                    var dispatcher = ctx.findStore("FluxDispatcher");
+                    var m = (location.pathname || "").match(/^\/channels\/(@me|\d+)\/(\d+)/);
+                    if (dispatcher && m && typeof dispatcher.dispatch === "function") {
+                        dispatcher.dispatch({ type: "CHANNEL_ACK", channelId: m[2] });
+                        return true;
+                    }
+                } catch (err) {
+                    ctx.recordError(err);
+                }
+                return false;
+            };
+
+            ctx.registerSlot("chat-toolbar", "quick-scroll-bottom", function () {
+                var btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "cb-slot-scroll-btn";
+                btn.textContent = "MỚI NHẤT";
+                btn.addEventListener("click", function () {
+                    var sc = ctx.query("scroller");
+                    if (sc) sc.scrollTop = sc.scrollHeight;
+                });
+                return btn;
+            });
+
+            ctx.addDomPass(function () {
+                var sc = ctx.query("scroller");
+                var btn = document.querySelector('[data-cb-slot="chat-toolbar:quick-scroll-bottom"]');
+                if (!sc || !btn) return;
+                if (scrollBtnBoundScroller !== sc) {
+                    if (scrollBtnBoundScroller && scrollBtnHandler) {
+                        scrollBtnBoundScroller.removeEventListener("scroll", scrollBtnHandler);
+                    }
+                    scrollBtnBoundScroller = sc;
+                    scrollBtnHandler = function () {
+                        var b = document.querySelector('[data-cb-slot="chat-toolbar:quick-scroll-bottom"]');
+                        if (!b) return;
+                        var gap = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+                        if (gap > 160) b.classList.add("cb-visible");
+                        else b.classList.remove("cb-visible");
+                    };
+                    sc.addEventListener("scroll", scrollBtnHandler, { passive: true });
+                }
+                scrollBtnHandler();
+            });
+        },
+        onUnmount: function () {
+            if (scrollBtnBoundScroller && scrollBtnHandler) {
+                scrollBtnBoundScroller.removeEventListener("scroll", scrollBtnHandler);
+            }
+            scrollBtnBoundScroller = null;
+            scrollBtnHandler = null;
+            try { delete window.__cbMarkCurrentRead; } catch (_e) {}
+            unregisterSlot("chat-toolbar", "quick-scroll-bottom");
+        }
+    });
+
+    // 14. HapticBridge (default ON)
+    var copyListenerRef = null;
+    registerPlugin({
+        id: "HapticBridge",
+        name: "Rung phản hồi thông minh",
+        description: "Rung nhẹ Native khi sao chép tin nhắn, bấm thao tác nhanh hoặc có nhắc tên.",
+        category: "utility",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            if (!copyListenerRef) {
+                copyListenerRef = function () {
+                    ctx.postToNative({ type: "haptic", kind: "tick" });
+                };
+                document.addEventListener("copy", copyListenerRef, true);
+            }
+        },
+        onUnmount: function () {
+            if (copyListenerRef) {
+                document.removeEventListener("copy", copyListenerRef, true);
+                copyListenerRef = null;
+            }
+        }
+    });
+
+    // 15. ContextAwareAutoProfile (default ON)
+    registerPlugin({
+        id: "ContextAwareAutoProfile",
+        name: "Tự đổi chế độ theo hướng xoay",
+        description: "Tự bật giao diện nhẹ khi xoay ngang chơi game và trả lại khi xoay dọc.",
+        category: "system",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            var syncOrient = function () {
+                var isLand = window.innerWidth > window.innerHeight;
+                bootConfig.isLandscape = isLand;
+                if (document.documentElement) {
+                    document.documentElement.setAttribute("data-cb-orientation", isLand ? "landscape" : "portrait");
+                }
+            };
+            syncOrient();
+            ctx.addDomPass(syncOrient);
+        }
+    });
+
+    function buildDiagnostics() {
         checkSelectorHealth();
         refreshActivePluginsDiag();
-        refreshMountedSlotsDiag();
+        refreshSlotsDiag();
+        refreshStoresDiag();
+        var domCount = 0;
+        try { domCount = document.getElementsByTagName("*").length; } catch (_e) {}
+        var now = (window.performance && performance.now) ? performance.now() : Date.now();
+        if (!diagnostics.bootTimeMs) {
+            diagnostics.bootTimeMs = Math.max(0, Math.round(now - BOOT_START_MS));
+        }
+        diagnostics.domNodes = domCount;
         return {
             schemaVersion: diagnostics.schemaVersion,
+            otaRulesVersion: diagnostics.otaRulesVersion,
             safeMode: diagnostics.safeMode,
             patcherEnabled: diagnostics.patcherEnabled,
             cspMode: diagnostics.cspMode,
+            bootTimeMs: diagnostics.bootTimeMs,
+            domNodes: diagnostics.domNodes,
             hookedChunks: diagnostics.hookedChunks,
             seenModules: diagnostics.seenModules,
+            storesFound: diagnostics.storesFound.slice(),
             telemetryBlocked: diagnostics.telemetryBlocked,
+            pluginStatus: diagnostics.pluginStatus,
             activePlugins: diagnostics.activePlugins.slice(),
             autoDisabledPlugins: diagnostics.autoDisabledPlugins.slice(),
             mountedSlots: diagnostics.mountedSlots.slice(),
@@ -837,17 +1365,19 @@
     window.__CordBubbleCore = {
         schemaVersion: SCHEMA_VERSION,
         selectors: SELECTORS,
-        query: querySelectorFirst,
-        queryAll: querySelectorAllKey,
+        query: queryFirst,
+        queryAll: queryAll,
         styles: {
-            layers: STYLE_LAYER_ORDER.slice(),
-            setLayer: applyStyleLayer
+            layers: LAYER_ORDER.slice(),
+            setLayer: setStyleLayer,
+            setCompactCss: setCompactCss
         },
+        setOrientation: setOrientation,
         webpack: {
             findModule: findModule,
             findByProps: findByProps,
-            findExportedClasses: findExportedClasses,
-            hookExport: addExportHook
+            findStore: findStore,
+            hookExport: hookExport
         },
         plugins: {
             register: registerPlugin,
@@ -856,26 +1386,22 @@
             list: function () {
                 return pluginOrder.map(function (id) {
                     var p = plugins[id];
-                    return {
-                        id: p.id,
-                        name: p.name,
-                        category: p.category,
-                        enabled: !!pluginEnabledState[id]
-                    };
+                    return { id: p.id, name: p.name, category: p.category, enabled: !!pluginActive[id], status: diagnostics.pluginStatus[id] || "missed" };
                 });
             }
         },
         slots: {
             register: registerSlot,
-            unmount: unmountSlot,
-            remount: scheduleSlotMount
+            unregister: unregisterSlot,
+            remount: scheduleDomPass
         },
+        applyRemoteRules: applyRemoteRules,
         setFrozen: setFrozen,
         applyConfig: applyConfig,
         enterSafeMode: enterSafeMode,
         diagnostics: diagnostics,
         getDiagnosticsJson: function () {
-            return JSON.stringify(buildDiagnosticsSnapshot());
+            return JSON.stringify(buildDiagnostics());
         }
     };
 
@@ -885,17 +1411,30 @@
     }
     rebuildTokensLayer();
     rebuildBaseLayer();
+    if (!bootConfig.safeMode) rebuildCustomCssLayer();
 
-    function onDomReady() {
+    function onReady() {
+        var now = (window.performance && performance.now) ? performance.now() : Date.now();
+        diagnostics.bootTimeMs = Math.max(0, Math.round(now - BOOT_START_MS));
         if (!bootConfig.safeMode) {
-            ensureSlotObserver();
-            scheduleSlotMount();
+            ensureMasterObserver();
+            scheduleDomPass();
         }
-        checkSelectorHealth();
+        // Watchdog: verify Discord mounted cleanly after 18s (never false-positive on slow login pages)
+        setTimeout(function () {
+            var p = location.pathname || "";
+            if (p.indexOf("/channels") === 0) {
+                var mounted = !!document.getElementById("app-mount") && document.getElementById("app-mount").children.length > 0;
+                if (!mounted) {
+                    bridgePost({ type: "core_diag", reason: "watchdog_unmounted", diagnostics: buildDiagnostics() });
+                }
+            }
+        }, 18000);
     }
+
     if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", onDomReady, { once: true });
+        document.addEventListener("DOMContentLoaded", onReady, { once: true });
     } else {
-        onDomReady();
+        onReady();
     }
 })();

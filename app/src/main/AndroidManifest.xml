@@ -72,6 +72,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.PluginManagerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.FilePickerProxyActivity"
             android:excludeFromRecents="true"
             android:exported="false"

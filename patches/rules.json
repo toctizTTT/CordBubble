@@ -1,0 +1,80 @@
+{
+  "rulesVersion": 1,
+  "updatedAt": "2026-12-28",
+  "blockedTelemetryPaths": [
+    "/api/v9/science",
+    "/api/v10/science",
+    "/api/v9/track",
+    "/api/v10/track"
+  ],
+  "blockedTelemetryHosts": [
+    "sentry.io"
+  ],
+  "selectors": {
+    "guildsNav": [
+      "[class*=\"base_\"] > [class*=\"content_\"] > nav[class*=\"guilds_\"]",
+      "nav[aria-label*=\"Servers\"]"
+    ],
+    "sidebar": [
+      "[class*=\"base_\"] > [class*=\"content_\"] > [class*=\"sidebar_\"]",
+      "[class*=\"base_\"] > [class*=\"content_\"] > div > [class*=\"sidebar_\"]"
+    ],
+    "membersWrap": [
+      "[class*=\"chat_\"] > [class*=\"content_\"] > [class*=\"membersWrap_\"]",
+      "[class*=\"chat_\"] [class*=\"membersWrap_\"]"
+    ],
+    "chatRoot": [
+      "[class*=\"chat_\"]",
+      "main[aria-label]"
+    ],
+    "chatContent": [
+      "[class*=\"chatContent_\"]",
+      "[class*=\"chat_\"] main"
+    ],
+    "chatToolbar": [
+      "[class*=\"chat_\"] [class*=\"toolbar_\"]",
+      "section[class*=\"title_\"] [class*=\"toolbar_\"]"
+    ],
+    "messagesWrapper": [
+      "[class*=\"messagesWrapper_\"]",
+      "[role=\"log\"]"
+    ],
+    "scroller": [
+      "[class*=\"messagesWrapper_\"] [class*=\"scroller_\"]",
+      "[data-list-id=\"chat-messages\"]"
+    ],
+    "messageItem": [
+      "[id^=\"chat-messages-\"]",
+      "li[class*=\"messageListItem_\"]"
+    ],
+    "messageHeader": [
+      "[class*=\"messagesWrapper_\"] h3[class*=\"header_\"]",
+      "[id^=\"chat-messages-\"] [class*=\"headerText_\"]"
+    ],
+    "repliedMessage": [
+      "[class*=\"repliedMessage_\"]",
+      "[id^=\"message-reply-context-\"]"
+    ],
+    "composerForm": [
+      "form[class*=\"form_\"]",
+      "[class*=\"chatContent_\"] form"
+    ],
+    "composerBox": [
+      "[class*=\"channelTextArea_\"]",
+      "[class*=\"scrollableContainer_\"]"
+    ],
+    "messageActions": [
+      "[class*=\"buttonContainer_\"] [class*=\"buttonsInner_\"]",
+      "[aria-label=\"Message Actions\"]"
+    ],
+    "autocomplete": [
+      "[class*=\"autocomplete_\"]",
+      "[class*=\"autocompleteInner_\"]"
+    ],
+    "headerBar": [
+      "[class*=\"chat_\"] > section[class*=\"title_\"]",
+      "header[class*=\"mobileHeader_\"]",
+      "[class*=\"headerBar_\"][role=\"banner\"]"
+    ]
+  }
+}

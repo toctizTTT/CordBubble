@@ -17,6 +17,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -51,6 +54,7 @@ import com.cordbubble.app.core.prefs.PinnedChannelStore
 import com.cordbubble.app.overlay.BackAwareFrameLayout
 import com.cordbubble.app.overlay.BubblePhysicsController
 import com.cordbubble.app.overlay.DismissTargetView
+import com.cordbubble.app.overlay.SwissCollapsibleRail
 import com.cordbubble.app.overlay.engine.ShapedBubbleContainer
 import com.cordbubble.app.ui.BubbleCustomizeActivity
 import com.cordbubble.app.ui.ExternalLinkProxyActivity
@@ -58,6 +62,7 @@ import com.cordbubble.app.ui.FilePickerProxyActivity
 import com.cordbubble.app.ui.LoginActivity
 import com.cordbubble.app.ui.OnboardingActivity
 import com.cordbubble.app.ui.PinnedChannelsActivity
+import com.cordbubble.app.ui.PluginManagerActivity
 import com.cordbubble.app.web.DiscordWebEngine
 import com.cordbubble.app.web.RecentChannel
 import com.cordbubble.app.web.WebViewSessionHelper
@@ -99,21 +104,24 @@ class BubbleOverlayService : Service(),
     private var panelBodyRow: LinearLayout? = null
     private var webViewHostWrap: FrameLayout? = null
     private var webViewContainer: FrameLayout? = null
-    // Landscape Roblox-style side column & floating pure-chat pill
+    // Landscape Swiss Collapsible Rail + Drawer Pane & floating pure-chat pill
     private var landscapeSideColumn: LinearLayout? = null
-    private var btnLandTabChat: TextView? = null
-    private var btnLandTabSetting: TextView? = null
+    private var landscapeRail: SwissCollapsibleRail? = null
+    private var landscapeDrawerPane: LinearLayout? = null
+    private var tvLandDrawerHeader: TextView? = null
     private var landscapeChatPane: View? = null
     private var landscapeSettingsPane: View? = null
     private var landscapeChannelContainer: LinearLayout? = null
     private var landscapeFloatingActions: LinearLayout? = null
-    private var btnLandPin: ImageButton? = null
     private var btnLandHideHeader: TextView? = null
     private var btnLandThemeDefault: TextView? = null
     private var btnLandThemeAmoled: TextView? = null
     private var btnLandThemeMidnight: TextView? = null
     private var btnLandSafeMode: TextView? = null
     private var isLandscapeSettingsTabActive = false
+    private var isLandscapeDrawerOpen = true
+    private var lastNotifDedupSig = ""
+    private var lastNotifDedupTimeMs = 0L
     private lateinit var panelParams: WindowManager.LayoutParams
 
     // Window 4: Zalo-style floating message preview flyout (0% CPU/GPU when idle!)
@@ -508,6 +516,9 @@ class BubbleOverlayService : Service(),
         }
 
         btnPanelSidebar?.setOnClickListener { toggleDiscordSidebarHot() }
+        pView.findViewById<ImageButton>(R.id.btnPanelMarkRead).setOnClickListener {
+            triggerMarkCurrentChannelRead()
+        }
         btnPanelPin?.setOnClickListener { togglePinCurrentChannel() }
         pView.findViewById<ImageButton>(R.id.btnPanelPinnedList).setOnClickListener { anchor ->
             showPinnedChannelsPopup(anchor)
@@ -560,26 +571,91 @@ class BubbleOverlayService : Service(),
 
     private fun setupLandscapeSideColumn(pView: View) {
         landscapeSideColumn = pView.findViewById(R.id.landscapeSideColumn)
-        btnLandTabChat = pView.findViewById(R.id.btnLandTabChat)
-        btnLandTabSetting = pView.findViewById(R.id.btnLandTabSetting)
+        landscapeRail = pView.findViewById(R.id.landscapeRail)
+        landscapeDrawerPane = pView.findViewById(R.id.landscapeDrawerPane)
+        tvLandDrawerHeader = pView.findViewById(R.id.tvLandDrawerHeader)
         landscapeChatPane = pView.findViewById(R.id.landscapeChatPane)
         landscapeSettingsPane = pView.findViewById(R.id.landscapeSettingsPane)
         landscapeChannelContainer = pView.findViewById(R.id.landscapeChannelContainer)
         landscapeFloatingActions = pView.findViewById(R.id.landscapeFloatingActions)
-        btnLandPin = pView.findViewById(R.id.btnLandPin)
         btnLandHideHeader = pView.findViewById(R.id.btnLandHideHeader)
         btnLandThemeDefault = pView.findViewById(R.id.btnLandThemeDefault)
         btnLandThemeAmoled = pView.findViewById(R.id.btnLandThemeAmoled)
         btnLandThemeMidnight = pView.findViewById(R.id.btnLandThemeMidnight)
         btnLandSafeMode = pView.findViewById(R.id.btnLandSafeMode)
 
-        btnLandTabChat?.setOnClickListener {
-            isLandscapeSettingsTabActive = false
-            updateLandscapePaneSelection()
+        landscapeRail?.setDestinations(
+            destinations = listOf(
+                SwissCollapsibleRail.Destination("chat", getString(R.string.rail_chat), R.drawable.ic_channel_hash),
+                SwissCollapsibleRail.Destination("mark_read", getString(R.string.rail_mark_read), R.drawable.ic_check_done),
+                SwissCollapsibleRail.Destination("pin", getString(R.string.rail_pin), R.drawable.ic_pin_outline),
+                SwissCollapsibleRail.Destination("plugins", getString(R.string.rail_plugins), R.drawable.ic_grid_plugins),
+                SwissCollapsibleRail.Destination("settings", getString(R.string.rail_customize), R.drawable.ic_palette),
+                SwissCollapsibleRail.Destination("reload", getString(R.string.rail_reload), R.drawable.ic_refresh),
+                SwissCollapsibleRail.Destination("hide_rail", getString(R.string.rail_hide_panel), R.drawable.ic_menu),
+                SwissCollapsibleRail.Destination("minimize", getString(R.string.rail_minimize), R.drawable.ic_minimize)
+            ),
+            initialSelectedId = "chat"
+        ) { id ->
+            when (id) {
+                "chat" -> {
+                    if (landscapeRail?.isRailExpanded() == true) {
+                        landscapeRail?.setExpanded(false, animate = true)
+                        isLandscapeSettingsTabActive = false
+                        isLandscapeDrawerOpen = true
+                    } else if (!isLandscapeSettingsTabActive) {
+                        isLandscapeDrawerOpen = !isLandscapeDrawerOpen
+                    } else {
+                        isLandscapeSettingsTabActive = false
+                        isLandscapeDrawerOpen = true
+                    }
+                    updateLandscapePaneSelection()
+                    if (isPanelExpanded) updatePanelGeometry()
+                }
+                "mark_read" -> {
+                    triggerMarkCurrentChannelRead()
+                    landscapeRail?.setSelected(if (isLandscapeSettingsTabActive) "settings" else "chat")
+                }
+                "pin" -> {
+                    togglePinCurrentChannel()
+                    landscapeRail?.setSelected(if (isLandscapeSettingsTabActive) "settings" else "chat")
+                }
+                "plugins" -> {
+                    collapsePanel()
+                    startActivity(
+                        Intent(this, PluginManagerActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+                "settings" -> {
+                    if (landscapeRail?.isRailExpanded() == true) {
+                        landscapeRail?.setExpanded(false, animate = true)
+                        isLandscapeSettingsTabActive = true
+                        isLandscapeDrawerOpen = true
+                    } else if (isLandscapeSettingsTabActive) {
+                        isLandscapeDrawerOpen = !isLandscapeDrawerOpen
+                    } else {
+                        isLandscapeSettingsTabActive = true
+                        isLandscapeDrawerOpen = true
+                    }
+                    updateLandscapePaneSelection()
+                    if (isPanelExpanded) updatePanelGeometry()
+                }
+                "reload" -> {
+                    webEngine?.reload()
+                    landscapeRail?.setSelected(if (isLandscapeSettingsTabActive) "settings" else "chat")
+                }
+                "hide_rail" -> {
+                    AppPrefs.landscapePureChatOnly = true
+                    updatePanelGeometry()
+                }
+                "minimize" -> collapsePanel()
+            }
         }
-        btnLandTabSetting?.setOnClickListener {
-            isLandscapeSettingsTabActive = true
-            updateLandscapePaneSelection()
+
+        landscapeRail?.setExpandedChangedListener { expanded ->
+            landscapeDrawerPane?.visibility = if (!expanded && isLandscapeDrawerOpen) View.VISIBLE else View.GONE
+            if (isPanelExpanded) updatePanelGeometry()
         }
 
         btnLandHideHeader?.setOnClickListener {
@@ -618,13 +694,6 @@ class BubbleOverlayService : Service(),
             )
         }
 
-        btnLandPin?.setOnClickListener { togglePinCurrentChannel() }
-        pView.findViewById<ImageButton>(R.id.btnLandReload).setOnClickListener { webEngine?.reload() }
-        pView.findViewById<ImageButton>(R.id.btnLandHideSide).setOnClickListener {
-            AppPrefs.landscapePureChatOnly = true
-            updatePanelGeometry()
-        }
-        pView.findViewById<ImageButton>(R.id.btnLandMinimize).setOnClickListener { collapsePanel() }
         pView.findViewById<ImageButton>(R.id.btnLandShowSide).setOnClickListener {
             AppPrefs.landscapePureChatOnly = false
             updatePanelGeometry()
@@ -636,22 +705,12 @@ class BubbleOverlayService : Service(),
 
     private fun updateLandscapePaneSelection() {
         val showSettings = isLandscapeSettingsTabActive
+        val railExpanded = landscapeRail?.isRailExpanded() == true
+        landscapeDrawerPane?.visibility = if (isLandscapeDrawerOpen && !railExpanded) View.VISIBLE else View.GONE
+        tvLandDrawerHeader?.text = getString(if (showSettings) R.string.land_tab_setting else R.string.land_tab_chat)
         landscapeChatPane?.visibility = if (showSettings) View.GONE else View.VISIBLE
         landscapeSettingsPane?.visibility = if (showSettings) View.VISIBLE else View.GONE
-
-        val onWhite = ContextCompat.getColor(themedContext, R.color.text_on_brand)
-        val muted = ContextCompat.getColor(themedContext, R.color.overlay_text_muted)
-        if (showSettings) {
-            btnLandTabSetting?.setBackgroundResource(R.drawable.bg_chip_active)
-            btnLandTabSetting?.setTextColor(onWhite)
-            btnLandTabChat?.background = null
-            btnLandTabChat?.setTextColor(muted)
-        } else {
-            btnLandTabChat?.setBackgroundResource(R.drawable.bg_chip_active)
-            btnLandTabChat?.setTextColor(onWhite)
-            btnLandTabSetting?.background = null
-            btnLandTabSetting?.setTextColor(muted)
-        }
+        landscapeRail?.setSelected(if (showSettings) "settings" else "chat")
         refreshLandscapeQuickSettingChips()
     }
 
@@ -678,6 +737,8 @@ class BubbleOverlayService : Service(),
     private fun updateLandscapeColumnOrder() {
         val row = panelBodyRow ?: return
         val side = landscapeSideColumn ?: return
+        val rail = landscapeRail
+        val drawer = landscapeDrawerPane
         val host = webViewHostWrap ?: return
         val wantRight = AppPrefs.landscapeSidebarOnRight
         val sideIdx = row.indexOfChild(side)
@@ -687,6 +748,17 @@ class BubbleOverlayService : Service(),
         } else if (!wantRight && sideIdx > 0) {
             row.removeView(side)
             row.addView(side, 0)
+        }
+        if (rail != null && drawer != null) {
+            rail.setBorderOnLeft(wantRight)
+            val railIdx = side.indexOfChild(rail)
+            if (wantRight && railIdx == 0) {
+                side.removeView(rail)
+                side.addView(rail)
+            } else if (!wantRight && railIdx > 0) {
+                side.removeView(rail)
+                side.addView(rail, 0)
+            }
         }
         // Keep floating pill at top|end safely inside host
         val lp = landscapeFloatingActions?.layoutParams as? FrameLayout.LayoutParams
@@ -1001,6 +1073,22 @@ class BubbleOverlayService : Service(),
         popup.show()
     }
 
+    private fun triggerMarkCurrentChannelRead() {
+        webEngine?.markCurrentChannelRead { ok ->
+            Toast.makeText(
+                themedContext,
+                if (ok) R.string.msg_mark_read_done else R.string.msg_mark_read_unavailable,
+                Toast.LENGTH_SHORT
+            ).show()
+            if (ok) {
+                unreadCount = 0
+                hasUnreadDot = false
+                renderUnreadBadge(AppPrefs.styleConfig)
+                landscapeRail?.setDotVisible("chat", false)
+            }
+        }
+    }
+
     private fun updateHeaderIconsState() {
         val pinned = PinnedChannelStore.isPinned(currentPath)
         val pinIcon = if (pinned) R.drawable.ic_pin else R.drawable.ic_pin_outline
@@ -1012,8 +1100,6 @@ class BubbleOverlayService : Service(),
         )
         btnPanelPin?.setImageResource(pinIcon)
         btnPanelPin?.imageTintList = pinTint
-        btnLandPin?.setImageResource(pinIcon)
-        btnLandPin?.imageTintList = pinTint
         val focusOnly = AppPrefs.discordUiConfig.focusChatOnly
         btnPanelSidebar?.imageTintList = ColorStateList.valueOf(
             ContextCompat.getColor(
@@ -1117,16 +1203,21 @@ class BubbleOverlayService : Service(),
 
         if (isLandscape) {
             val pureChat = AppPrefs.landscapePureChatOnly
-            val landWidthPct = if (pureChat) {
+            val railW = if (landscapeRail?.isRailExpanded() == true) 176 else 60
+            val drawerW = if (isLandscapeDrawerOpen && landscapeRail?.isRailExpanded() != true) 132 else 0
+            val desiredW = if (pureChat) {
                 // Pure 1-box chat: 48%–60% safe width anchored cleanly to one side
-                (style.panelWidthPercent * 0.62f).toInt().coerceIn(48, 60)
+                val landWidthPct = (style.panelWidthPercent * 0.62f).toInt().coerceIn(48, 60)
+                (bounds.usableWidth * landWidthPct / 100f).toInt().coerceAtLeast(
+                    OemCompatibilityHelper.dpToPx(this, 280)
+                )
             } else {
-                // Split 2-column Roblox-style: comfortable side column + full chat box
-                78
+                // Split Roblox-style + Collapsible Rail: comfortable side area + chat box
+                maxOf(
+                    (bounds.usableWidth * 78 / 100f).toInt(),
+                    OemCompatibilityHelper.dpToPx(this, railW + drawerW + 240)
+                )
             }
-            val desiredW = (bounds.usableWidth * landWidthPct / 100f).toInt().coerceAtLeast(
-                OemCompatibilityHelper.dpToPx(this, if (pureChat) 280 else 420)
-            )
             val desiredH = if (currentImeBottomPx > 0) {
                 (availableH - OemCompatibilityHelper.dpToPx(this, 6)).coerceAtLeast(
                     OemCompatibilityHelper.dpToPx(this, 180)
@@ -1312,8 +1403,10 @@ class BubbleOverlayService : Service(),
         val pinnedList = PinnedChannelStore.getAll()
         val pinnedPaths = pinnedList.map { it.path }.toSet()
 
-        // Always keep landscape vertical channel column up-to-date even if portrait tab bar is hidden
+        // Always keep landscape vertical channel column & rail dot up-to-date
         renderLandscapeChannelList(pinnedList, pinnedPaths, accent)
+        val anyChannelUnread = hasUnreadDot || unreadCount > 0 || recentChannels.any { it.hasUnreadDot || it.unreadCount > 0 }
+        landscapeRail?.setDotVisible("chat", anyChannelUnread)
 
         if (mode == TabBarMode.HIDDEN) {
             scroll.visibility = View.GONE
@@ -1504,6 +1597,8 @@ class BubbleOverlayService : Service(),
             hasUnreadDot = hasDot
             renderUnreadBadge(AppPrefs.styleConfig)
         }
+        val anyUnread = hasDot || count > 0 || recentChannels.any { it.hasUnreadDot || it.unreadCount > 0 }
+        landscapeRail?.setDotVisible("chat", anyUnread)
     }
 
     override fun onRouteChanged(path: String, channelId: String, title: String, isAppReady: Boolean) {
@@ -1516,15 +1611,49 @@ class BubbleOverlayService : Service(),
     }
 
     override fun onNotificationReceived(notifId: String, title: String, body: String, path: String) {
+        // Deduplicate paired Flux MESSAGE_CREATE + Web Notification bursts within 2.5s
+        val cleanSender = PinnedChannelStore.cleanTitle(title)
+        val sig = "$cleanSender|${body.trim()}"
+        val now = System.currentTimeMillis()
+        if (sig == lastNotifDedupSig && (now - lastNotifDedupTimeMs) < 2_500L) {
+            if (notifId.isNotBlank()) activePreviewNotifId = notifId
+            return
+        }
+        lastNotifDedupSig = sig
+        lastNotifDedupTimeMs = now
+
         if (!isPanelExpanded && !isAwaitingFilePicker) {
             unreadCount = (unreadCount + 1).coerceAtLeast(1)
             hasUnreadDot = true
             renderUnreadBadge(AppPrefs.styleConfig)
+            landscapeRail?.setDotVisible("chat", true)
             showOrUpdateMessagePreview(notifId, title, body, path)
         }
         if (path.startsWith("/channels")) {
             upsertRecentChannel(path, title, "", notifId = notifId, markUnread = !isPanelExpanded)
         }
+    }
+
+    override fun onHapticRequested(kind: String) {
+        if (!AppPrefs.styleConfig.hapticFeedback) return
+        if (AppPrefs.getEnabledPluginsMap()["HapticBridge"] == false) return
+        try {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            val durationMs = if (kind == "mention") 36L else 14L
+            val amp = if (kind == "mention") 160 else 90
+            vibrator?.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onSafeModeAutoTriggered(reason: String) {
+        Toast.makeText(themedContext, R.string.msg_safe_mode_auto, Toast.LENGTH_LONG).show()
+        applyStyleHotReload()
     }
 
     override fun onSessionExpiredHint(show: Boolean) {
@@ -1545,6 +1674,9 @@ class BubbleOverlayService : Service(),
         activePinnedPopup = null
         dismissMessagePreview(reTuckBubble = false)
         physicsController?.onConfigurationRotated()
+        val isLand = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        webEngine?.setOrientationLandscape(isLand)
+        webEngine?.applyCoreBootConfigNow()
         renderChannelTabs()
         if (isPanelExpanded && !isAwaitingFilePicker) {
             panelView?.let { ViewCompat.requestApplyInsets(it) }

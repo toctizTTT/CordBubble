@@ -272,4 +272,45 @@
     <string name="btn_view_diagnostics">Xem thông tin chẩn đoán</string>
     <string name="diag_dialog_title">Chẩn đoán lõi tối ưu</string>
     <string name="diag_not_running">Bong bóng chưa bật. Hãy bật bong bóng trước để xem trạng thái trực tiếp.</string>
+    <string name="btn_manage_plugins">Quản lý tiện ích &amp; lõi tối ưu</string>
+
+    <!-- Collapsible Rail & Plugin Manager -->
+    <string name="cd_toggle_rail">Mở rộng hoặc thu gọn thanh bên</string>
+    <string name="cd_mark_read">Đánh dấu đã đọc kênh này</string>
+    <string name="rail_home">Trang chính</string>
+    <string name="rail_pinned">Kênh ghim</string>
+    <string name="rail_plugins">Tiện ích</string>
+    <string name="rail_customize">Giao diện</string>
+    <string name="rail_settings">Cài đặt</string>
+    <string name="rail_chat">Kênh</string>
+    <string name="rail_mark_read">Đã đọc</string>
+    <string name="rail_pin">Ghim kênh</string>
+    <string name="rail_reload">Tải lại</string>
+    <string name="rail_hide_panel">1 khung chat</string>
+    <string name="rail_minimize">Thu gọn</string>
+    <string name="plugins_title">Tiện ích &amp; Lõi tối ưu</string>
+    <string name="plugins_search_hint">Tìm tiện ích theo tên hoặc tác dụng…</string>
+    <string name="plugins_cat_all">Tất cả</string>
+    <string name="plugins_cat_performance">Hiệu năng</string>
+    <string name="plugins_cat_ui">Giao diện</string>
+    <string name="plugins_cat_utility">Tiện ích</string>
+    <string name="plugins_cat_system">Hệ thống</string>
+    <string name="plugins_safe_mode_title">Chế độ an toàn</string>
+    <string name="plugins_safe_mode_desc">Tạm tắt toàn bộ tiện ích mở rộng nếu Discord đổi cấu trúc, vẫn giữ giao diện gọn.</string>
+    <string name="plugins_btn_quick_css">QuickCSS Live</string>
+    <string name="plugins_btn_sync_rules">Cập nhật quy tắc</string>
+    <string name="plugins_btn_diagnostics">Chẩn đoán</string>
+    <string name="plugins_status_on">Đang bật</string>
+    <string name="plugins_status_off">Tắt</string>
+    <string name="plugins_status_safe">An toàn</string>
+    <string name="plugins_empty">Không tìm thấy tiện ích phù hợp.</string>
+    <string name="quick_css_title">QuickCSS Live</string>
+    <string name="quick_css_hint">Nhập CSS tùy chỉnh cục bộ để áp dụng ngay lên khung chat…</string>
+    <string name="quick_css_saved">Đã lưu và áp dụng QuickCSS.</string>
+    <string name="quick_css_cleared">Đã xóa QuickCSS tùy chỉnh.</string>
+    <string name="btn_clear">Xóa</string>
+    <string name="ota_sync_loading">Đang tải quy tắc mới…</string>
+    <string name="msg_mark_read_done">Đã đánh dấu đã đọc kênh hiện tại.</string>
+    <string name="msg_mark_read_unavailable">Chưa tìm thấy nút đánh dấu đã đọc trên trang này.</string>
+    <string name="msg_safe_mode_auto">Đã tự bật Chế độ an toàn để tránh lỗi hiển thị Discord.</string>
 </resources>

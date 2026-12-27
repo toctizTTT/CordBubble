@@ -27,11 +27,11 @@
 
             <ImageButton
                 android:id="@+id/btnPanelSidebar"
-                android:layout_width="40dp"
+                android:layout_width="36dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_toggle_sidebar"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_menu"
                 android:tint="@color/overlay_text_muted" />
@@ -47,60 +47,71 @@
                 android:maxLines="1"
                 android:text="@string/overlay_title_discord"
                 android:textColor="@color/overlay_text"
-                android:textSize="13.5sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <ImageButton
+                android:id="@+id/btnPanelMarkRead"
+                android:layout_width="34dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_mark_read"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_check_done"
+                android:tint="@color/overlay_text_muted" />
+
+            <ImageButton
                 android:id="@+id/btnPanelPin"
-                android:layout_width="38dp"
+                android:layout_width="34dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_pin_channel"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_pin_outline"
                 android:tint="@color/overlay_text_muted" />
 
             <ImageButton
                 android:id="@+id/btnPanelPinnedList"
-                android:layout_width="38dp"
+                android:layout_width="34dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_pinned_list"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_layers"
                 android:tint="@color/overlay_text_muted" />
 
             <ImageButton
                 android:id="@+id/btnPanelReload"
-                android:layout_width="38dp"
+                android:layout_width="34dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/btn_reload_webview"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_refresh"
                 android:tint="@color/overlay_text_muted" />
 
             <ImageButton
                 android:id="@+id/btnPanelCustomize"
-                android:layout_width="38dp"
+                android:layout_width="34dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/btn_customize"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_palette"
                 android:tint="@color/overlay_text_muted" />
 
             <ImageButton
                 android:id="@+id/btnPanelMinimize"
-                android:layout_width="40dp"
+                android:layout_width="36dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/notif_action_toggle"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_minimize"
                 android:tint="@color/overlay_text" />
@@ -182,221 +193,152 @@
             android:layout_weight="1"
             android:orientation="horizontal">
 
-            <!-- Landscape Vertical Side Column (144dp, hidden in Portrait or Pure Chat mode) -->
+            <!-- Landscape Swiss Collapsible Rail (60dp <-> 176dp) + Drawer Pane (132dp) -->
             <LinearLayout
                 android:id="@+id/landscapeSideColumn"
-                android:layout_width="@dimen/landscape_sidebar_width"
+                android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:background="@color/bg_surface"
-                android:orientation="vertical"
-                android:padding="6dp"
+                android:orientation="horizontal"
                 android:visibility="gone">
 
-                <!-- Segmented Toggle: Kênh | Tùy chỉnh -->
+                <com.cordbubble.app.overlay.SwissCollapsibleRail
+                    android:id="@+id/landscapeRail"
+                    android:layout_width="60dp"
+                    android:layout_height="match_parent" />
+
                 <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="34dp"
-                    android:background="@drawable/bg_chip"
-                    android:orientation="horizontal"
-                    android:padding="2dp">
+                    android:id="@+id/landscapeDrawerPane"
+                    android:layout_width="132dp"
+                    android:layout_height="match_parent"
+                    android:background="@color/bg_surface"
+                    android:orientation="vertical"
+                    android:padding="6dp">
 
                     <TextView
-                        android:id="@+id/btnLandTabChat"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_chip_active"
-                        android:gravity="center"
-                        android:text="@string/land_tab_chat"
-                        android:textColor="@color/text_on_brand"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/btnLandTabSetting"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:text="@string/land_tab_setting"
-                        android:textColor="@color/overlay_text_muted"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Chat Pane (Vertical Pinned + Recent Channels) -->
-                <ScrollView
-                    android:id="@+id/landscapeChatPane"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_marginTop="6dp"
-                    android:layout_weight="1"
-                    android:scrollbars="none">
-
-                    <LinearLayout
-                        android:id="@+id/landscapeChannelContainer"
+                        android:id="@+id/tvLandDrawerHeader"
+                        style="@style/CordBubble.SectionTitle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
-                </ScrollView>
+                        android:paddingHorizontal="4dp"
+                        android:paddingBottom="6dp"
+                        android:text="@string/land_tab_chat" />
 
-                <!-- Quick Setting Pane -->
-                <ScrollView
-                    android:id="@+id/landscapeSettingsPane"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_marginTop="6dp"
-                    android:layout_weight="1"
-                    android:scrollbars="none"
-                    android:visibility="gone">
-
-                    <LinearLayout
+                    <!-- Chat Pane (Vertical Pinned + Recent Channels) -->
+                    <ScrollView
+                        android:id="@+id/landscapeChatPane"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/btnLandHideHeader"
-                            android:layout_width="match_parent"
-                            android:layout_height="36dp"
-                            android:layout_marginBottom="4dp"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center_vertical"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/land_hide_header"
-                            android:textColor="@color/overlay_text"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnLandThemeDefault"
-                            android:layout_width="match_parent"
-                            android:layout_height="34dp"
-                            android:layout_marginBottom="4dp"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center_vertical"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/land_theme_default"
-                            android:textColor="@color/overlay_text"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:id="@+id/btnLandThemeAmoled"
-                            android:layout_width="match_parent"
-                            android:layout_height="34dp"
-                            android:layout_marginBottom="4dp"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center_vertical"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/land_theme_amoled"
-                            android:textColor="@color/overlay_text"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:id="@+id/btnLandThemeMidnight"
-                            android:layout_width="match_parent"
-                            android:layout_height="34dp"
-                            android:layout_marginBottom="4dp"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center_vertical"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/land_theme_midnight"
-                            android:textColor="@color/overlay_text"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:id="@+id/btnLandSafeMode"
-                            android:layout_width="match_parent"
-                            android:layout_height="34dp"
-                            android:layout_marginBottom="4dp"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center_vertical"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/land_safe_mode"
-                            android:textColor="@color/overlay_text"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:id="@+id/btnLandSwapSide"
-                            android:layout_width="match_parent"
-                            android:layout_height="34dp"
-                            android:layout_marginBottom="4dp"
-                            android:background="@drawable/bg_chip"
-                            android:gravity="center_vertical"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/land_swap_side"
-                            android:textColor="@color/overlay_text"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:id="@+id/btnLandOpenCustomize"
-                            android:layout_width="match_parent"
-                            android:layout_height="36dp"
-                            android:background="@drawable/bg_chip_active"
-                            android:gravity="center"
-                            android:paddingHorizontal="8dp"
-                            android:text="@string/land_open_customize"
-                            android:textColor="@color/text_on_brand"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-                </ScrollView>
-
-                <!-- Bottom Quick Actions Bar -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="36dp"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center"
-                    android:orientation="horizontal">
-
-                    <ImageButton
-                        android:id="@+id/btnLandPin"
-                        android:layout_width="0dp"
-                        android:layout_height="36dp"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/cd_pin_channel"
-                        android:padding="7dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_pin_outline"
-                        android:tint="@color/overlay_text_muted" />
+                        android:scrollbars="none">
 
-                    <ImageButton
-                        android:id="@+id/btnLandReload"
-                        android:layout_width="0dp"
-                        android:layout_height="36dp"
-                        android:layout_weight="1"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/btn_reload_webview"
-                        android:padding="7dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_refresh"
-                        android:tint="@color/overlay_text_muted" />
+                        <LinearLayout
+                            android:id="@+id/landscapeChannelContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+                    </ScrollView>
 
-                    <ImageButton
-                        android:id="@+id/btnLandHideSide"
-                        android:layout_width="0dp"
-                        android:layout_height="36dp"
+                    <!-- Quick Setting Pane -->
+                    <ScrollView
+                        android:id="@+id/landscapeSettingsPane"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/land_pure_chat_toggle"
-                        android:padding="7dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_menu"
-                        android:tint="@color/overlay_text_muted" />
+                        android:scrollbars="none"
+                        android:visibility="gone">
 
-                    <ImageButton
-                        android:id="@+id/btnLandMinimize"
-                        android:layout_width="0dp"
-                        android:layout_height="36dp"
-                        android:layout_weight="1"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/notif_action_toggle"
-                        android:padding="7dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_minimize"
-                        android:tint="@color/overlay_text" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/btnLandHideHeader"
+                                android:layout_width="match_parent"
+                                android:layout_height="36dp"
+                                android:layout_marginBottom="4dp"
+                                android:background="@drawable/bg_chip"
+                                android:gravity="center_vertical"
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/land_hide_header"
+                                android:textColor="@color/overlay_text"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnLandThemeDefault"
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:layout_marginBottom="4dp"
+                                android:background="@drawable/bg_chip"
+                                android:gravity="center_vertical"
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/land_theme_default"
+                                android:textColor="@color/overlay_text"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/btnLandThemeAmoled"
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:layout_marginBottom="4dp"
+                                android:background="@drawable/bg_chip"
+                                android:gravity="center_vertical"
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/land_theme_amoled"
+                                android:textColor="@color/overlay_text"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/btnLandThemeMidnight"
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:layout_marginBottom="4dp"
+                                android:background="@drawable/bg_chip"
+                                android:gravity="center_vertical"
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/land_theme_midnight"
+                                android:textColor="@color/overlay_text"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/btnLandSafeMode"
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:layout_marginBottom="4dp"
+                                android:background="@drawable/bg_chip"
+                                android:gravity="center_vertical"
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/land_safe_mode"
+                                android:textColor="@color/overlay_text"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/btnLandSwapSide"
+                                android:layout_width="match_parent"
+                                android:layout_height="34dp"
+                                android:layout_marginBottom="4dp"
+                                android:background="@drawable/bg_chip"
+                                android:gravity="center_vertical"
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/land_swap_side"
+                                android:textColor="@color/overlay_text"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/btnLandOpenCustomize"
+                                android:layout_width="match_parent"
+                                android:layout_height="36dp"
+                                android:background="@drawable/bg_chip_active"
+                                android:gravity="center"
+                                android:paddingHorizontal="8dp"
+                                android:text="@string/land_open_customize"
+                                android:textColor="@color/text_on_brand"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </ScrollView>
                 </LinearLayout>
             </LinearLayout>
 

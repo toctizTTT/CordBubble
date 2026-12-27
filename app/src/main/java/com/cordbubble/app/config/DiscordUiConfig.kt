@@ -97,26 +97,32 @@ data class DiscordUiConfig(
     }.toString()
 
     /**
-     * Generates the unified boot & hot-reload contract consumed by window.__CordBubbleCore
-     * (Layers 1–4) with strict schemaVersion tracking.
+     * Generates the unified schemaVersion = 1 contract consumed by window.__CordBubbleCore
+     * (Layers 1–5) synced between Android Native and WebView.
      */
-    fun buildBootConfigJson(safeMode: Boolean, accentColorInt: Int): String {
+    fun buildBootConfigJson(
+        safeMode: Boolean,
+        accentColorInt: Int,
+        isLandscape: Boolean = false,
+        enabledPluginsOverride: Map<String, Boolean>? = null,
+        quickCss: String = AppPrefs.quickCssText,
+        otaRulesJson: String? = null
+    ): String {
         val accentHex = String.format("#%06X", 0xFFFFFF and accentColorInt)
+        val mergedPlugins = (enabledPluginsOverride ?: AppPrefs.getEnabledPluginsMap()).toMutableMap()
+        if (!safeMode && isLandscape && (mergedPlugins["ContextAwareAutoProfile"] ?: true)) {
+            mergedPlugins["LandscapeGamingHUD"] = true
+        }
+        val pluginsJson = JSONObject()
+        for ((k, v) in mergedPlugins) pluginsJson.put(k, v && !safeMode)
+
         return JSONObject().apply {
             put("schemaVersion", SCHEMA_VERSION)
             put("safeMode", safeMode)
             put("patcherEnabled", patcherEnabled && !safeMode)
-            put("telemetryBlockEnabled", telemetryBlockEnabled && !safeMode)
-            put("plugins", JSONObject().apply {
-                put("no-telemetry", telemetryBlockEnabled && !safeMode)
-                put("gaming-motion-kill", gamingLiteCss && !safeMode)
-                put("media-clamp", compactMediaEmbeds && !safeMode)
-                put("clean-composer", !safeMode)
-                put("compact-header", hideDiscordHeader && !safeMode)
-                put("focus-chat", focusChatOnly && !safeMode)
-                put("hide-avatars", hideMessageAvatars && !safeMode)
-                put("quick-scroll-btn", quickScrollPluginEnabled && !safeMode)
-            })
+            put("isLandscape", isLandscape)
+            put("enabledPlugins", pluginsJson)
+            put("pluginSettings", JSONObject())
             put("tokens", JSONObject().apply {
                 put("bg", innerTheme.opaqueBgHex())
                 put("input", innerTheme.opaqueInputHex())
@@ -125,14 +131,10 @@ data class DiscordUiConfig(
                 put("density", messageDensity.key)
                 put("radius", "8px")
             })
-            put("ui", JSONObject().apply {
-                put("focusChatOnly", focusChatOnly)
-                put("hideDiscordHeader", hideDiscordHeader)
-                put("hideMessageAvatars", hideMessageAvatars)
-                put("compactMediaEmbeds", compactMediaEmbeds)
-                put("gamingLiteCss", gamingLiteCss)
-                put("syncInputAccent", syncInputAccent)
-            })
+            put("quickCss", if (safeMode) "" else quickCss)
+            if (!otaRulesJson.isNullOrBlank()) {
+                try { put("otaRules", JSONObject(otaRulesJson)) } catch (_: Exception) {}
+            }
         }.toString()
     }
 
@@ -373,7 +375,7 @@ data class DiscordUiConfig(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 1
 
         fun fromJson(raw: String?): DiscordUiConfig {
             if (raw.isNullOrBlank()) return DiscordUiConfig()

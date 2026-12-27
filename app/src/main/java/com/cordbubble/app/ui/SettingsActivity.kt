@@ -104,6 +104,9 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnManagePinned.setOnClickListener {
             startActivity(Intent(this, PinnedChannelsActivity::class.java))
         }
+        binding.btnManagePlugins.setOnClickListener {
+            startActivity(Intent(this, PluginManagerActivity::class.java))
+        }
 
         // Message Preview Flyout (Zalo style)
         binding.switchMsgPreview.isChecked = AppPrefs.isMessagePreviewEnabled
