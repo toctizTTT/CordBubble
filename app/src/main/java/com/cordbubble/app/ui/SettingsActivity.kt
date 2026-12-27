@@ -8,9 +8,11 @@ import androidx.appcompat.app.AppCompatActivity
 import com.cordbubble.app.BuildConfig
 import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
+import com.cordbubble.app.compat.InsetUtils
 import com.cordbubble.app.compat.OemCompatibilityHelper
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.config.RamMode
+import com.cordbubble.app.config.TabBarMode
 import com.cordbubble.app.databinding.ActivitySettingsBinding
 import com.cordbubble.app.service.BubbleOverlayService
 
@@ -22,6 +24,12 @@ class SettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        InsetUtils.applySystemBarInsets(
+            activity = this,
+            topView = binding.topBar,
+            bottomView = binding.scrollBody
+        )
 
         binding.btnBack.setOnClickListener { finish() }
         binding.tvVersionFooter.text = getString(R.string.version_format, BuildConfig.VERSION_NAME)
@@ -38,6 +46,30 @@ class SettingsActivity : AppCompatActivity() {
                 else -> RamMode.STANDBY
             }
             CordBubbleApp.instance.notifyStyleChanged()
+        }
+
+        binding.btnFlushRam.setOnClickListener {
+            BubbleOverlayService.flushRam(this)
+            Toast.makeText(this, R.string.msg_ram_flushed, Toast.LENGTH_SHORT).show()
+        }
+
+        when (AppPrefs.tabBarMode) {
+            TabBarMode.ALL -> binding.rbTabAll.isChecked = true
+            TabBarMode.PINNED_ONLY -> binding.rbTabPinned.isChecked = true
+            TabBarMode.HIDDEN -> binding.rbTabHidden.isChecked = true
+        }
+        binding.rgTabBarMode.setOnCheckedChangeListener { _, checkedId ->
+            AppPrefs.tabBarMode = when (checkedId) {
+                R.id.rbTabPinned -> TabBarMode.PINNED_ONLY
+                R.id.rbTabHidden -> TabBarMode.HIDDEN
+                else -> TabBarMode.ALL
+            }
+            CordBubbleApp.instance.notifyStyleChanged()
+            BubbleOverlayService.reloadStyle(this)
+        }
+
+        binding.btnManagePinned.setOnClickListener {
+            startActivity(Intent(this, PinnedChannelsActivity::class.java))
         }
 
         binding.switchCompactCss.isChecked = AppPrefs.isCompactCssEnabled

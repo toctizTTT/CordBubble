@@ -6,15 +6,18 @@
     android:background="@color/bg_screen"
     android:orientation="vertical">
 
-    <!-- Toolbar -->
+    <!-- Toolbar (protected by InsetUtils against Android 15 Status Bar overlap) -->
     <LinearLayout
+        android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
         android:background="@color/bg_card"
         android:elevation="2dp"
         android:gravity="center_vertical"
+        android:minHeight="56dp"
         android:orientation="horizontal"
-        android:paddingHorizontal="8dp">
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="6dp">
 
         <ImageButton
             android:id="@+id/btnBack"
@@ -47,20 +50,20 @@
             app:tint="@color/text_secondary" />
     </LinearLayout>
 
-    <!-- Interactive Live Preview Stage -->
+    <!-- Interactive Live Preview Stage (uses IDENTICAL ShapedBubbleContainer as Overlay!) -->
     <FrameLayout
         android:id="@+id/previewStage"
         android:layout_width="match_parent"
-        android:layout_height="176dp"
+        android:layout_height="156dp"
         android:layout_marginHorizontal="@dimen/screen_padding"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="10dp"
         android:background="@drawable/bg_preview_stage">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="10dp"
+            android:layout_marginBottom="8dp"
             android:paddingHorizontal="12dp"
             android:text="@string/custom_preview_hint"
             android:textAlignment="center"
@@ -69,34 +72,38 @@
 
         <FrameLayout
             android:id="@+id/previewBubbleWrap"
-            android:layout_width="70dp"
-            android:layout_height="70dp"
-            android:layout_gravity="center">
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:layout_gravity="center"
+            android:clipChildren="false"
+            android:clipToPadding="false">
 
-            <com.cordbubble.app.overlay.BubbleAvatarView
+            <com.cordbubble.app.overlay.engine.ShapedBubbleContainer
                 android:id="@+id/previewBubble"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
+            <!-- Badge outside ShapedBubbleContainer so clipPath never clips it -->
             <TextView
                 android:id="@+id/previewBadge"
                 android:layout_width="wrap_content"
-                android:layout_height="20dp"
+                android:layout_height="19dp"
                 android:layout_gravity="top|end"
-                android:layout_marginTop="2dp"
-                android:layout_marginEnd="2dp"
+                android:layout_marginTop="1dp"
+                android:layout_marginEnd="1dp"
                 android:background="@drawable/bg_pill_badge"
                 android:gravity="center"
-                android:minWidth="20dp"
+                android:minWidth="19dp"
                 android:paddingHorizontal="5dp"
                 android:text="3"
                 android:textColor="@color/white"
-                android:textSize="11sp"
+                android:textSize="10sp"
                 android:textStyle="bold" />
         </FrameLayout>
     </FrameLayout>
 
     <ScrollView
+        android:id="@+id/scrollBody"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -163,7 +170,7 @@
                 </LinearLayout>
             </HorizontalScrollView>
 
-            <!-- Shape -->
+            <!-- Shape, Color & Avatar -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -215,7 +222,6 @@
                         android:text="@string/shape_hexagon" />
                 </com.google.android.material.chip.ChipGroup>
 
-                <!-- Color Palettes -->
                 <TextView
                     style="@style/CordBubble.SectionTitle"
                     android:layout_width="wrap_content"
@@ -277,7 +283,6 @@
                         android:backgroundTint="#475569" />
                 </LinearLayout>
 
-                <!-- Avatar Picker -->
                 <TextView
                     style="@style/CordBubble.SectionTitle"
                     android:layout_width="wrap_content"
@@ -312,7 +317,7 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Bubble Sliders -->
+            <!-- Bubble Sliders & Auto-Tuck 50% -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -385,8 +390,299 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:stepSize="1"
-                    android:valueFrom="25"
+                    android:valueFrom="20"
                     android:valueTo="100" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAutoTuck"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_auto_tuck" />
+
+                <TextView
+                    android:id="@+id/tvEdgeTuck"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/sliderEdgeTuck"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:stepSize="5"
+                    android:valueFrom="0"
+                    android:valueTo="60" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/label_dim_delay"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:scrollbars="none">
+
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/chipGroupDimDelay"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        app:selectionRequired="true"
+                        app:singleLine="true"
+                        app:singleSelection="true">
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipDim500"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/dim_delay_instant" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipDim800"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/dim_delay_fast" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipDim2000"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/dim_delay_medium" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipDim4000"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/dim_delay_slow" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chipDimOff"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/dim_delay_off" />
+                    </com.google.android.material.chip.ChipGroup>
+                </HorizontalScrollView>
+            </LinearLayout>
+
+            <!-- NEW: Discord Inner UI Customization Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/section_gap"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/CordBubble.SectionTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/custom_discord_ui_section" />
+
+                <!-- Mini Live Preview of Inner Discord Chat -->
+                <LinearLayout
+                    android:id="@+id/innerChatPreviewBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_panel_shell"
+                    android:orientation="vertical"
+                    android:padding="10dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <View
+                            android:id="@+id/innerPreviewAvatar"
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
+                            android:layout_marginEnd="8dp"
+                            android:background="@drawable/bg_status_dot"
+                            android:backgroundTint="@color/brand_primary" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/preview_inner_chat_sender"
+                                android:textColor="#E2E8F0"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/innerPreviewMessage"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/preview_inner_chat_sample"
+                                android:textColor="#CBD5E1"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/innerPreviewInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="30dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_card_elevated"
+                        android:gravity="center_vertical"
+                        android:paddingHorizontal="10dp"
+                        android:text="@string/preview_inner_input_hint"
+                        android:textColor="#94A3B8"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/label_inner_theme"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupInnerTheme"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipThemeDefault"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/theme_default" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipThemeAmoled"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/theme_amoled" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipThemeSoftDark"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/theme_soft_dark" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipThemeMidnight"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/theme_midnight" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <TextView
+                    android:id="@+id/tvFontScale"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/sliderFontScale"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:stepSize="5"
+                    android:valueFrom="80"
+                    android:valueTo="130" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_message_density"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupDensity"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipDensityCompact"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/density_compact" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipDensityBalanced"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/density_balanced" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipDensityComfortable"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/density_comfortable" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchFocusChatOnly"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_focus_chat_only" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchHideDiscordHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_hide_discord_header" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchHideMsgAvatars"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_hide_msg_avatars" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchCompactMedia"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_compact_media" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchGamingLiteCss"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_gaming_lite_css" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSyncInputAccent"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_sync_input_accent" />
             </LinearLayout>
 
             <!-- Panel & Behavior -->

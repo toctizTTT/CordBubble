@@ -19,6 +19,7 @@ import androidx.dynamicanimation.animation.SpringForce
 import com.cordbubble.app.compat.OemCompatibilityHelper
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.config.BubbleStyleConfig
+import com.cordbubble.app.overlay.engine.ShapedBubbleContainer
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -26,6 +27,7 @@ class BubblePhysicsController(
     private val context: Context,
     private val windowManager: WindowManager,
     private val bubbleView: View,
+    private val bubbleContainer: ShapedBubbleContainer?,
     private val bubbleParams: WindowManager.LayoutParams,
     private val callbacks: Callbacks
 ) : View.OnTouchListener {
@@ -48,6 +50,8 @@ class BubblePhysicsController(
     private var startParamY = 0
     private var isDragging = false
     private var wasInsideDismiss = false
+    private var isTucked = false
+    private var dockedOnLeft = false
 
     private val springHolderX = FloatValueHolder(0f)
     private val springHolderY = FloatValueHolder(0f)
@@ -74,34 +78,61 @@ class BubblePhysicsController(
         }
     }
 
-    private val idleDimRunnable = Runnable {
-        if (!isDragging && style.autoDimWhenIdle) {
-            val targetAlpha = style.idleAlphaPercent / 100f
-            bubbleView.animate().alpha(targetAlpha).setDuration(320L).start()
+    private val idleTuckAndDimRunnable = Runnable {
+        if (!isDragging) {
+            applyTuckAndDimNow(animate = true)
         }
     }
 
     fun updateStyle(newStyle: BubbleStyleConfig) {
         style = newStyle.clamped()
-        bubbleView.animate().alpha(style.activeAlphaPercent / 100f).setDuration(180L).start()
-        scheduleIdleDim()
-        applySavedPositionRatio()
+        bubbleView.animate().alpha(style.activeAlphaPercent / 100f).setDuration(140L).start()
+        bubbleContainer?.setShadowActive(style.showShadow)
+        dockedOnLeft = AppPrefs.bubblePosXRatio < 0.5f
+        applySavedPositionRatio(tuckImmediately = false)
+        scheduleIdleTuckAndDim()
     }
 
-    fun applySavedPositionRatio() {
+    fun onPanelCollapsed() {
+        dockedOnLeft = AppPrefs.bubblePosXRatio < 0.5f
+        bubbleContainer?.setShadowActive(style.showShadow)
+        if (style.autoTuckOnCollapse) {
+            applyTuckAndDimNow(animate = true)
+        } else {
+            applySavedPositionRatio(tuckImmediately = false)
+            scheduleIdleTuckAndDim()
+        }
+    }
+
+    fun onConfigurationRotated() {
+        dockedOnLeft = AppPrefs.bubblePosXRatio < 0.5f
+        cancelSprings()
+        applySavedPositionRatio(tuckImmediately = style.autoTuckOnCollapse)
+        if (style.autoDimWhenIdle && style.idleDimDelayMs >= 0L) {
+            bubbleView.alpha = style.idleAlphaPercent / 100f
+            bubbleContainer?.setShadowActive(false)
+        }
+    }
+
+    fun applySavedPositionRatio(tuckImmediately: Boolean = style.autoTuckOnCollapse) {
         val bounds = OemCompatibilityHelper.getSafeScreenBounds(context)
         val size = bubbleParams.width.coerceAtLeast(OemCompatibilityHelper.dpToPx(context, style.sizeDp))
-        val minX = bounds.safeLeft
-        val maxX = (bounds.safeRight - size).coerceAtLeast(minX)
         val minY = bounds.safeTop
         val maxY = (bounds.safeBottom - size).coerceAtLeast(minY)
-
-        val targetX = if (style.snapToEdge) {
-            if (AppPrefs.bubblePosXRatio < 0.5f) minX else maxX
-        } else {
-            (minX + (maxX - minX) * AppPrefs.bubblePosXRatio).toInt().coerceIn(minX, maxX)
-        }
         val targetY = (minY + (maxY - minY) * AppPrefs.bubblePosYRatio).toInt().coerceIn(minY, maxY)
+
+        dockedOnLeft = AppPrefs.bubblePosXRatio < 0.5f
+        val targetX = if (tuckImmediately && style.snapToEdge) {
+            isTucked = true
+            computeTuckedX(bounds.totalWidth, size, dockedOnLeft)
+        } else if (style.snapToEdge) {
+            isTucked = false
+            computeUntuckedX(bounds.safeLeft, bounds.safeRight, size, dockedOnLeft)
+        } else {
+            isTucked = false
+            val span = (bounds.safeRight - size - bounds.safeLeft).coerceAtLeast(0)
+            (bounds.safeLeft + span * AppPrefs.bubblePosXRatio).toInt()
+        }
 
         cancelSprings()
         bubbleParams.x = targetX
@@ -110,20 +141,70 @@ class BubblePhysicsController(
     }
 
     fun wakeUpAlpha() {
-        mainHandler.removeCallbacks(idleDimRunnable)
-        bubbleView.animate().alpha(style.activeAlphaPercent / 100f).setDuration(120L).start()
-        scheduleIdleDim()
+        mainHandler.removeCallbacks(idleTuckAndDimRunnable)
+        isTucked = false
+        bubbleContainer?.setShadowActive(style.showShadow)
+        bubbleView.animate().alpha(style.activeAlphaPercent / 100f).setDuration(100L).start()
+        scheduleIdleTuckAndDim()
     }
 
-    fun scheduleIdleDim() {
-        mainHandler.removeCallbacks(idleDimRunnable)
-        if (style.autoDimWhenIdle) {
-            mainHandler.postDelayed(idleDimRunnable, IDLE_DIM_DELAY_MS)
+    fun scheduleIdleTuckAndDim() {
+        mainHandler.removeCallbacks(idleTuckAndDimRunnable)
+        val delay = style.idleDimDelayMs
+        if (delay >= 0L && (style.autoDimWhenIdle || style.autoTuckOnCollapse)) {
+            mainHandler.postDelayed(idleTuckAndDimRunnable, delay)
         }
     }
 
+    private fun applyTuckAndDimNow(animate: Boolean) {
+        val bounds = OemCompatibilityHelper.getSafeScreenBounds(context)
+        val size = bubbleParams.width.coerceAtLeast(OemCompatibilityHelper.dpToPx(context, style.sizeDp))
+        val targetAlpha = if (style.autoDimWhenIdle && style.idleDimDelayMs >= 0L) {
+            style.idleAlphaPercent / 100f
+        } else {
+            style.activeAlphaPercent / 100f
+        }
+
+        // Disable shadow while tucked & dimmed to minimize SurfaceFlinger cost in games
+        bubbleContainer?.setShadowActive(false)
+
+        if (style.autoTuckOnCollapse && style.snapToEdge) {
+            isTucked = true
+            val tuckX = computeTuckedX(bounds.totalWidth, size, dockedOnLeft)
+            if (animate) {
+                animateBubbleX(tuckX.toFloat())
+            } else {
+                cancelSprings()
+                bubbleParams.x = tuckX
+                safeUpdateLayout()
+            }
+        }
+
+        if (animate) {
+            bubbleView.animate().alpha(targetAlpha).setDuration(220L).start()
+        } else {
+            bubbleView.alpha = targetAlpha
+        }
+    }
+
+    private fun computeTuckedX(totalWidth: Int, bubbleSize: Int, onLeft: Boolean): Int {
+        val tuckPx = (bubbleSize * style.edgeTuckPercent / 100f).toInt()
+        return if (onLeft) -tuckPx else (totalWidth - bubbleSize + tuckPx)
+    }
+
+    private fun computeUntuckedX(safeLeft: Int, safeRight: Int, bubbleSize: Int, onLeft: Boolean): Int {
+        return if (onLeft) safeLeft else (safeRight - bubbleSize).coerceAtLeast(safeLeft)
+    }
+
+    private fun animateBubbleX(targetX: Float, startVelX: Float = 0f) {
+        springHolderX.value = bubbleParams.x.toFloat()
+        if (springX.isRunning) springX.cancel()
+        springX.setStartVelocity(startVelX)
+        springX.animateToFinalPosition(targetX)
+    }
+
     fun destroy() {
-        mainHandler.removeCallbacks(idleDimRunnable)
+        mainHandler.removeCallbacks(idleTuckAndDimRunnable)
         cancelSprings()
         velocityTracker?.recycle()
         velocityTracker = null
@@ -139,9 +220,10 @@ class BubblePhysicsController(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 cancelSprings()
-                mainHandler.removeCallbacks(idleDimRunnable)
-                bubbleView.animate().alpha(style.activeAlphaPercent / 100f).setDuration(90L).start()
-                bubbleView.animate().scaleX(0.95f).scaleY(0.95f).setDuration(90L).start()
+                mainHandler.removeCallbacks(idleTuckAndDimRunnable)
+                bubbleContainer?.setShadowActive(style.showShadow)
+                bubbleView.animate().alpha(style.activeAlphaPercent / 100f).setDuration(80L).start()
+                bubbleView.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80L).start()
 
                 downRawX = event.rawX
                 downRawY = event.rawY
@@ -151,7 +233,8 @@ class BubblePhysicsController(
                 wasInsideDismiss = false
 
                 velocityTracker?.recycle()
-                velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                velocityTracker = VelocityTracker.obtain()
+                velocityTracker?.addMovement(event)
                 return true
             }
 
@@ -162,6 +245,7 @@ class BubblePhysicsController(
 
                 if (!isDragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                     isDragging = true
+                    isTucked = false
                     callbacks.onDragStarted()
                 }
 
@@ -184,7 +268,6 @@ class BubblePhysicsController(
                             wasInsideDismiss = true
                             vibrateTick()
                         }
-                        // Magnetic snap toward dismiss X center
                         bubbleParams.x = dismissCx - size / 2
                         bubbleParams.y = dismissCy - size / 2
                     } else {
@@ -199,7 +282,7 @@ class BubblePhysicsController(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                bubbleView.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                bubbleView.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
                 velocityTracker?.addMovement(event)
                 velocityTracker?.computeCurrentVelocity(1000)
                 val velX = velocityTracker?.xVelocity ?: 0f
@@ -208,10 +291,13 @@ class BubblePhysicsController(
                 velocityTracker = null
 
                 if (!isDragging) {
-                    scheduleIdleDim()
                     if (event.actionMasked == MotionEvent.ACTION_UP) {
                         vibrateTick()
+                        // Single tap on tucked half opens panel directly (no double tap needed!)
+                        isTucked = false
                         callbacks.onBubbleClicked()
+                    } else {
+                        scheduleIdleTuckAndDim()
                     }
                     return true
                 }
@@ -230,18 +316,22 @@ class BubblePhysicsController(
                 val maxY = (bounds.safeBottom - size).coerceAtLeast(minY)
 
                 val predictedX = bubbleParams.x + velX * 0.12f
+                dockedOnLeft = (predictedX + size / 2f) < ((minX + maxX) / 2f)
+
                 val targetX = if (style.snapToEdge) {
-                    val midX = (minX + maxX) / 2f
-                    if (predictedX + size / 2f < midX) minX.toFloat() else maxX.toFloat()
+                    computeUntuckedX(minX, bounds.safeRight, size, dockedOnLeft).toFloat()
                 } else {
                     predictedX.coerceIn(minX.toFloat(), maxX.toFloat())
                 }
                 val targetY = (bubbleParams.y + velY * 0.08f).coerceIn(minY.toFloat(), maxY.toFloat())
 
-                // Persist normalized % ratios so rotation keeps position proportional
                 val widthSpan = (maxX - minX).coerceAtLeast(1)
                 val heightSpan = (maxY - minY).coerceAtLeast(1)
-                AppPrefs.bubblePosXRatio = ((targetX - minX) / widthSpan).coerceIn(0f, 1f)
+                AppPrefs.bubblePosXRatio = if (style.snapToEdge) {
+                    if (dockedOnLeft) 0f else 1f
+                } else {
+                    ((targetX - minX) / widthSpan).coerceIn(0f, 1f)
+                }
                 AppPrefs.bubblePosYRatio = ((targetY - minY) / heightSpan).coerceIn(0.05f, 0.92f)
 
                 springHolderX.value = bubbleParams.x.toFloat()
@@ -251,7 +341,7 @@ class BubblePhysicsController(
                 springX.animateToFinalPosition(targetX)
                 springY.animateToFinalPosition(targetY)
 
-                scheduleIdleDim()
+                scheduleIdleTuckAndDim()
                 return true
             }
         }
@@ -286,9 +376,5 @@ class BubblePhysicsController(
         } catch (_: Exception) {
             // Ignore missing vibrator hardware
         }
-    }
-
-    companion object {
-        private const val IDLE_DIM_DELAY_MS = 3500L
     }
 }

@@ -12,6 +12,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
+import com.cordbubble.app.compat.InsetUtils
 import com.cordbubble.app.compat.OemCompatibilityHelper
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.databinding.ActivityOnboardingBinding
@@ -34,6 +35,12 @@ class OnboardingActivity : AppCompatActivity() {
         binding = ActivityOnboardingBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        InsetUtils.applySystemBarInsets(
+            activity = this,
+            topView = binding.scrollRoot,
+            bottomView = binding.scrollRoot
+        )
+
         val oem = OemCompatibilityHelper.detectOem()
         binding.tvSubtitle.text = getString(R.string.onboarding_subtitle, oem.displayName)
         binding.tvDeviceInfo.text = getString(
@@ -50,6 +57,9 @@ class OnboardingActivity : AppCompatActivity() {
         }
         binding.cardCustomize.setOnClickListener {
             startActivity(Intent(this, BubbleCustomizeActivity::class.java))
+        }
+        binding.cardPinned.setOnClickListener {
+            startActivity(Intent(this, PinnedChannelsActivity::class.java))
         }
         binding.cardSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))

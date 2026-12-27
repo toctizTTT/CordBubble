@@ -28,13 +28,16 @@ enum class RamMode(val key: String) {
 
 data class BubbleStyleConfig(
     val shape: BubbleShape = BubbleShape.CIRCLE,
-    val sizeDp: Int = 60,
+    val sizeDp: Int = 58,
     val borderWidthDp: Int = 3,
     val borderColorStart: Int = Color.parseColor("#5865F2"),
     val borderColorEnd: Int = Color.parseColor("#00D2B4"),
     val bubbleFillColor: Int = Color.parseColor("#5865F2"),
     val activeAlphaPercent: Int = 100,
-    val idleAlphaPercent: Int = 72,
+    val idleAlphaPercent: Int = 45,
+    val autoTuckOnCollapse: Boolean = true,
+    val edgeTuckPercent: Int = 50,
+    val idleDimDelayMs: Long = 800L,
     val panelWidthPercent: Int = 92,
     val panelHeightPercent: Int = 64,
     val panelAlphaPercent: Int = 96,
@@ -49,7 +52,8 @@ data class BubbleStyleConfig(
         sizeDp = sizeDp.coerceIn(44, 88),
         borderWidthDp = borderWidthDp.coerceIn(0, 8),
         activeAlphaPercent = activeAlphaPercent.coerceIn(45, 100),
-        idleAlphaPercent = idleAlphaPercent.coerceIn(25, 100),
+        idleAlphaPercent = idleAlphaPercent.coerceIn(20, 100),
+        edgeTuckPercent = edgeTuckPercent.coerceIn(0, 60),
         panelWidthPercent = panelWidthPercent.coerceIn(72, 98),
         panelHeightPercent = panelHeightPercent.coerceIn(42, 86),
         panelAlphaPercent = panelAlphaPercent.coerceIn(70, 100)
@@ -64,6 +68,9 @@ data class BubbleStyleConfig(
         put("bubbleFillColor", bubbleFillColor)
         put("activeAlphaPercent", activeAlphaPercent)
         put("idleAlphaPercent", idleAlphaPercent)
+        put("autoTuckOnCollapse", autoTuckOnCollapse)
+        put("edgeTuckPercent", edgeTuckPercent)
+        put("idleDimDelayMs", idleDimDelayMs)
         put("panelWidthPercent", panelWidthPercent)
         put("panelHeightPercent", panelHeightPercent)
         put("panelAlphaPercent", panelAlphaPercent)
@@ -83,13 +90,16 @@ data class BubbleStyleConfig(
                 val avatar = if (obj.isNull("customAvatarPath")) null else obj.optString("customAvatarPath").takeIf { it.isNotBlank() }
                 BubbleStyleConfig(
                     shape = BubbleShape.fromKey(obj.optString("shape")),
-                    sizeDp = obj.optInt("sizeDp", 60),
+                    sizeDp = obj.optInt("sizeDp", 58),
                     borderWidthDp = obj.optInt("borderWidthDp", 3),
                     borderColorStart = obj.optInt("borderColorStart", Color.parseColor("#5865F2")),
                     borderColorEnd = obj.optInt("borderColorEnd", Color.parseColor("#00D2B4")),
                     bubbleFillColor = obj.optInt("bubbleFillColor", Color.parseColor("#5865F2")),
                     activeAlphaPercent = obj.optInt("activeAlphaPercent", 100),
-                    idleAlphaPercent = obj.optInt("idleAlphaPercent", 72),
+                    idleAlphaPercent = obj.optInt("idleAlphaPercent", 45),
+                    autoTuckOnCollapse = obj.optBoolean("autoTuckOnCollapse", true),
+                    edgeTuckPercent = obj.optInt("edgeTuckPercent", 50),
+                    idleDimDelayMs = obj.optLong("idleDimDelayMs", 800L),
                     panelWidthPercent = obj.optInt("panelWidthPercent", 92),
                     panelHeightPercent = obj.optInt("panelHeightPercent", 64),
                     panelAlphaPercent = obj.optInt("panelAlphaPercent", 96),
@@ -107,13 +117,16 @@ data class BubbleStyleConfig(
 
         fun presetClassic(existingAvatar: String?): BubbleStyleConfig = BubbleStyleConfig(
             shape = BubbleShape.CIRCLE,
-            sizeDp = 60,
+            sizeDp = 58,
             borderWidthDp = 3,
             borderColorStart = Color.parseColor("#0068FF"),
             borderColorEnd = Color.parseColor("#00B8D9"),
             bubbleFillColor = Color.parseColor("#0068FF"),
             activeAlphaPercent = 100,
-            idleAlphaPercent = 76,
+            idleAlphaPercent = 50,
+            autoTuckOnCollapse = true,
+            edgeTuckPercent = 50,
+            idleDimDelayMs = 800L,
             panelWidthPercent = 94,
             panelHeightPercent = 66,
             panelAlphaPercent = 98,
@@ -127,13 +140,16 @@ data class BubbleStyleConfig(
 
         fun presetNeon(existingAvatar: String?): BubbleStyleConfig = BubbleStyleConfig(
             shape = BubbleShape.SQUIRCLE,
-            sizeDp = 62,
+            sizeDp = 60,
             borderWidthDp = 4,
             borderColorStart = Color.parseColor("#9B5DE5"),
             borderColorEnd = Color.parseColor("#F15BB5"),
             bubbleFillColor = Color.parseColor("#5865F2"),
             activeAlphaPercent = 100,
-            idleAlphaPercent = 68,
+            idleAlphaPercent = 48,
+            autoTuckOnCollapse = true,
+            edgeTuckPercent = 45,
+            idleDimDelayMs = 800L,
             panelWidthPercent = 92,
             panelHeightPercent = 64,
             panelAlphaPercent = 94,
@@ -153,7 +169,10 @@ data class BubbleStyleConfig(
             borderColorEnd = Color.parseColor("#CBD5E1"),
             bubbleFillColor = Color.parseColor("#334155"),
             activeAlphaPercent = 92,
-            idleAlphaPercent = 52,
+            idleAlphaPercent = 38,
+            autoTuckOnCollapse = true,
+            edgeTuckPercent = 50,
+            idleDimDelayMs = 500L,
             panelWidthPercent = 88,
             panelHeightPercent = 58,
             panelAlphaPercent = 90,
@@ -172,14 +191,17 @@ data class BubbleStyleConfig(
             borderColorStart = Color.parseColor("#10B981"),
             borderColorEnd = Color.parseColor("#06B6D4"),
             bubbleFillColor = Color.parseColor("#0F172A"),
-            activeAlphaPercent = 90,
-            idleAlphaPercent = 42,
+            activeAlphaPercent = 95,
+            idleAlphaPercent = 35,
+            autoTuckOnCollapse = true,
+            edgeTuckPercent = 55,
+            idleDimDelayMs = 500L,
             panelWidthPercent = 84,
             panelHeightPercent = 56,
-            panelAlphaPercent = 88,
-            snapToEdge = false,
+            panelAlphaPercent = 90,
+            snapToEdge = true,
             autoDimWhenIdle = true,
-            showShadow = true,
+            showShadow = false,
             showUnreadBadge = true,
             hapticFeedback = true,
             customAvatarPath = existingAvatar

@@ -2,7 +2,6 @@ package com.cordbubble.app.web
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -22,9 +21,11 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.config.RamMode
+import com.cordbubble.app.core.prefs.PinnedChannelStore
 import com.cordbubble.app.ui.ExternalLinkProxyActivity
 import com.cordbubble.app.ui.FilePickerProxyActivity
 import org.json.JSONObject
@@ -40,6 +41,13 @@ class DiscordWebEngine(
         fun onPageLoading(isLoading: Boolean)
         fun onRenderProcessRecovered()
     }
+
+    data class CurrentChannelInfo(
+        val url: String,
+        val path: String,
+        val title: String,
+        val iconUrl: String?
+    )
 
     private val themedContext = ContextThemeWrapper(rawContext.applicationContext, R.style.Theme_CordBubble)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -107,7 +115,6 @@ class DiscordWebEngine(
                 val scheme = uri.scheme.orEmpty().lowercase()
                 val host = uri.host.orEmpty().lowercase()
 
-                // Block deep-link hijack schemes that leave the bubble broken
                 if (scheme == "discord" || scheme == "intent" || scheme == "market") {
                     return true
                 }
@@ -135,6 +142,7 @@ class DiscordWebEngine(
                 if (url != null && isDiscordOrigin(url)) {
                     injectBridgeFallback(view)
                     applyCompactCssNow()
+                    applyDynamicUiCssNow()
                     applyHiddenStateToPage(isHidden)
                     view.evaluateJavascript("window.__cordBubbleProbeState && window.__cordBubbleProbeState();", null)
                 }
@@ -155,6 +163,8 @@ class DiscordWebEngine(
                 if (filePathCallback == null) return false
                 val acceptTypes = fileChooserParams?.acceptTypes ?: emptyArray()
                 val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                // Hide floating overlay BEFORE launching picker so system picker is never occluded
+                CordBubbleApp.instance.notifyFilePickerOpened()
                 FilePickerProxyActivity.launch(
                     context = themedContext,
                     acceptTypes = acceptTypes,
@@ -185,7 +195,7 @@ class DiscordWebEngine(
             try {
                 WebViewCompat.addDocumentStartJavaScript(wv, bridgeJs, ALLOWED_ORIGINS)
             } catch (_: Exception) {
-                // Will fall back to onPageStarted/onPageFinished injection
+                // Fallback injects in onPageStarted/onPageFinished
             }
         }
     }
@@ -211,7 +221,7 @@ class DiscordWebEngine(
                     "route" -> {
                         val path = obj.optString("path", "/channels/@me")
                         val channelId = obj.optString("channelId", "")
-                        val title = obj.optString("title", "Discord")
+                        val title = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord"))
                         val isReady = obj.optBoolean("isAppReady", false)
                         if (path.startsWith("/channels")) {
                             AppPrefs.lastDiscordPath = path
@@ -221,13 +231,14 @@ class DiscordWebEngine(
                     "notification" -> {
                         listener.onNotificationReceived(
                             notifId = obj.optString("id", ""),
-                            title = obj.optString("title", "Discord"),
+                            title = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord")),
                             body = obj.optString("body", ""),
                             path = obj.optString("path", "")
                         )
                     }
                     "bridge_ready" -> {
                         applyCompactCssNow()
+                        applyDynamicUiCssNow()
                         applyHiddenStateToPage(isHidden)
                     }
                 }
@@ -251,16 +262,24 @@ class DiscordWebEngine(
             if (parent != null && index >= 0) {
                 parent.addView(webView, index)
             }
-            loadLastOrHome()
+            loadStartupChannelOrHome()
             listener.onRenderProcessRecovered()
         }
     }
 
-    fun loadLastOrHome() {
-        val target = AppPrefs.lastDiscordPath.takeIf { it.startsWith("/channels") } ?: "/channels/@me"
+    /** Prefers the user's pinned default channel to avoid loading heavy server overview. */
+    fun loadStartupChannelOrHome() {
+        val defaultPinned = PinnedChannelStore.getDefaultChannel()
+        val targetPath = when {
+            defaultPinned != null -> defaultPinned.path
+            AppPrefs.lastDiscordPath.startsWith("/channels") -> AppPrefs.lastDiscordPath
+            else -> "/channels/@me"
+        }
         isHibernatedUrlCleared = false
-        webView.loadUrl("https://discord.com$target")
+        webView.loadUrl("https://discord.com$targetPath")
     }
+
+    fun loadLastOrHome() = loadStartupChannelOrHome()
 
     fun loadUrl(url: String) {
         isHibernatedUrlCleared = false
@@ -269,7 +288,7 @@ class DiscordWebEngine(
 
     fun reload() {
         if (isHibernatedUrlCleared) {
-            loadLastOrHome()
+            loadStartupChannelOrHome()
         } else {
             webView.reload()
         }
@@ -285,20 +304,56 @@ class DiscordWebEngine(
     }
 
     fun navigateToChannelPath(path: String) {
-        if (!path.startsWith("/")) return
+        val normalized = PinnedChannelStore.normalizeDiscordChannelUrl(path) ?: return
+        val cleanPath = normalized.substring(normalized.indexOf("/channels"))
         if (isHibernatedUrlCleared) {
-            webView.loadUrl("https://discord.com$path")
+            webView.loadUrl(normalized)
             isHibernatedUrlCleared = false
             return
         }
-        val escaped = JSONObject.quote(path)
-        webView.evaluateJavascript("window.__cordBubbleNavigate && window.__cordBubbleNavigate($escaped);", null)
+        val escaped = JSONObject.quote(cleanPath)
+        webView.evaluateJavascript(
+            "window.__navigateToChannel && window.__navigateToChannel($escaped);",
+            null
+        )
     }
 
     fun triggerNotificationClick(notifId: String) {
         if (notifId.isBlank()) return
         val escaped = JSONObject.quote(notifId)
         webView.evaluateJavascript("window.__cordBubbleTriggerNotif && window.__cordBubbleTriggerNotif($escaped);", null)
+    }
+
+    fun queryCurrentChannelInfo(callback: (CurrentChannelInfo?) -> Unit) {
+        if (isHibernatedUrlCleared) {
+            callback(null)
+            return
+        }
+        webView.evaluateJavascript(
+            "window.__getCurrentChannelInfo ? window.__getCurrentChannelInfo() : null;"
+        ) { rawResult ->
+            val info = try {
+                if (rawResult.isNullOrBlank() || rawResult == "null") {
+                    null
+                } else {
+                    // evaluateJavascript returns a JSON-quoted string
+                    val unquoted = JSONObject("{\"v\":$rawResult}").optString("v")
+                    val obj = JSONObject(unquoted)
+                    val path = obj.optString("path", "/channels/@me")
+                    val url = PinnedChannelStore.normalizeDiscordChannelUrl(obj.optString("url", path))
+                        ?: "https://discord.com$path"
+                    CurrentChannelInfo(
+                        url = url,
+                        path = path,
+                        title = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord")),
+                        iconUrl = obj.optString("icon").takeIf { it.isNotBlank() }
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            }
+            callback(info)
+        }
     }
 
     fun applyCompactCssNow() {
@@ -310,6 +365,20 @@ class DiscordWebEngine(
         )
     }
 
+    fun applyDynamicUiCssNow() {
+        val enabled = AppPrefs.effectiveDynamicUiEnabled()
+        val css = if (enabled) {
+            AppPrefs.discordUiConfig.buildDynamicCss(AppPrefs.styleConfig.borderColorStart)
+        } else {
+            ""
+        }
+        val cssQuoted = JSONObject.quote(css)
+        webView.evaluateJavascript(
+            "window.__cordBubbleSetDynamicUiCss && window.__cordBubbleSetDynamicUiCss($enabled, $cssQuoted);",
+            null
+        )
+    }
+
     fun setPanelVisible(visible: Boolean) {
         isHidden = !visible
         mainHandler.removeCallbacks(hibernateRunnable)
@@ -317,10 +386,11 @@ class DiscordWebEngine(
             webView.visibility = View.VISIBLE
             webView.onResume()
             if (isHibernatedUrlCleared) {
-                loadLastOrHome()
+                loadStartupChannelOrHome()
             } else {
                 applyHiddenStateToPage(false)
                 applyCompactCssNow()
+                applyDynamicUiCssNow()
             }
         } else {
             when (AppPrefs.ramMode) {
@@ -339,11 +409,21 @@ class DiscordWebEngine(
         }
     }
 
+    fun forceHibernateNow() {
+        mainHandler.removeCallbacks(hibernateRunnable)
+        if (!isHibernatedUrlCleared) {
+            isHidden = true
+            applyHiddenStateToPage(true)
+            webView.onPause()
+            webView.clearCache(false)
+            webView.loadUrl("about:blank")
+            isHibernatedUrlCleared = true
+        }
+    }
+
     private fun performHibernateUnload() {
         if (!isHidden || AppPrefs.ramMode != RamMode.HIBERNATED) return
-        webView.clearCache(false)
-        webView.loadUrl("about:blank")
-        isHibernatedUrlCleared = true
+        forceHibernateNow()
     }
 
     private fun applyHiddenStateToPage(hidden: Boolean) {
@@ -380,7 +460,7 @@ class DiscordWebEngine(
 
     companion object {
         private const val BRIDGE_OBJECT_NAME = "CordBubbleBridge"
-        private const val HIBERNATE_DELAY_MS = 120_000L
+        private const val HIBERNATE_DELAY_MS = 45_000L
 
         val ALLOWED_ORIGINS: Set<String> = setOf(
             "https://discord.com",
