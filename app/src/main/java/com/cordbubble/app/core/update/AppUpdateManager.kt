@@ -36,7 +36,7 @@ object AppUpdateManager {
 
     private const val RELEASES_LATEST_API =
         "https://api.github.com/repos/toctizTTT/CordBubble/releases/latest"
-    private const val USER_AGENT = "CordBubble-Android"
+    private const val USER_AGENT = "FloatCord-Android"
     private const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 8_000
@@ -88,7 +88,7 @@ object AppUpdateManager {
                             versionCode = code,
                             versionName = name,
                             downloadUrl = url,
-                            assetName = obj.optString("assetName", "CordBubble-v$name.apk"),
+                            assetName = obj.optString("assetName", "FloatCord-v$name.apk"),
                             sizeBytes = obj.optLong("sizeBytes", 0L),
                             releaseNotes = obj.optString("releaseNotes", ""),
                             htmlUrl = obj.optString("htmlUrl", "")
@@ -203,9 +203,10 @@ object AppUpdateManager {
                     if (!url.startsWith("https://github.com/")) continue
 
                     val priority = when {
-                        name.startsWith("CordBubble-v", ignoreCase = true) -> 0
-                        name.equals("CordBubble-debug.apk", ignoreCase = true) -> 1
-                        else -> 2
+                        name.startsWith("FloatCord-v", ignoreCase = true) -> 0
+                        name.startsWith("CordBubble-v", ignoreCase = true) -> 1
+                        name.equals("CordBubble-debug.apk", ignoreCase = true) -> 2
+                        else -> 3
                     }
                     if (priority < chosenPriority) {
                         chosenPriority = priority
@@ -285,7 +286,7 @@ object AppUpdateManager {
                     .replace(Regex("[^A-Za-z0-9._-]"), "_")
                     .trim('_')
                     .ifBlank { info.versionCode.toString() }
-                val fileName = "CordBubble-v$safeVersion.apk"
+                val fileName = "FloatCord-v$safeVersion.apk"
                 targetFile = File(updateDir, fileName)
 
                 conn = openHttpsWithRedirects(info.downloadUrl)
@@ -446,7 +447,7 @@ object AppUpdateManager {
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
             .trim('_')
             .ifBlank { info.versionCode.toString() }
-        val file = File(File(context.cacheDir, UPDATE_DIR_NAME), "CordBubble-v$safeVersion.apk")
+        val file = File(File(context.cacheDir, UPDATE_DIR_NAME), "FloatCord-v$safeVersion.apk")
         return if (file.exists() && file.length() > 0L && (info.sizeBytes <= 0L || file.length() == info.sizeBytes)) {
             file
         } else {

@@ -1,21 +1,36 @@
 package com.cordbubble.app.ui
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import org.json.JSONObject
 import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
 import com.cordbubble.app.compat.InsetUtils
@@ -26,34 +41,97 @@ import com.cordbubble.app.config.BubbleStyleConfig
 import com.cordbubble.app.config.DiscordInnerTheme
 import com.cordbubble.app.config.DiscordUiConfig
 import com.cordbubble.app.config.MessageDensity
+import com.cordbubble.app.core.theme.CustomThemeColors
+import com.cordbubble.app.core.theme.FloatCordThemeState
+import com.cordbubble.app.core.theme.FontEngine
+import com.cordbubble.app.core.theme.LauncherThemeApplier
+import com.cordbubble.app.core.theme.SafetyRollbackManager
+import com.cordbubble.app.core.theme.ThemeGroup
+import com.cordbubble.app.core.theme.ThemePackCatalog
+import com.cordbubble.app.core.theme.ThemeTokens
+import com.cordbubble.app.core.theme.UiArchetype
+import com.cordbubble.app.core.theme.WallpaperEngine
+import com.cordbubble.app.core.theme.WallpaperPattern
 import com.cordbubble.app.databinding.ActivityBubbleCustomizeBinding
+import com.cordbubble.app.overlay.SwissCollapsibleRail
+import com.google.android.material.chip.Chip
 import com.google.android.material.slider.Slider
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
 
-class BubbleCustomizeActivity : AppCompatActivity() {
+class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener {
 
     private lateinit var binding: ActivityBubbleCustomizeBinding
     private var currentConfig: BubbleStyleConfig = BubbleStyleConfig()
     private var currentUiConfig: DiscordUiConfig = DiscordUiConfig()
+    private var currentThemeState: FloatCordThemeState = FloatCordThemeState()
+
+    private var activePaneId: String = PANE_THEME
+    private var activeFilterGroup: ThemeGroup? = null
     private var isBindingControls = false
-    private val commitHandler = Handler(Looper.getMainLooper())
+    private var isSelfNotifying = false
     private var hasPendingCommit = false
+    private var pendingImageTarget: ImageTarget = ImageTarget.AVATAR
+
+    private var previewChatBmp: Bitmap? = null
+    private var previewChatBmpVersion: Long = -1L
+
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncedCommitRunnable = Runnable {
         if (hasPendingCommit) {
             commitAndHotReload(showToast = false)
         }
     }
-
-    private val pickAvatarLauncher = registerForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        handlePickedAvatar(uri)
+    private val rollbackTickRunnable = object : Runnable {
+        override fun run() {
+            if (!SafetyRollbackManager.hasPendingRollback()) {
+                binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
+                return
+            }
+            val left = SafetyRollbackManager.remainingSeconds()
+            if (left <= 0) {
+                SafetyRollbackManager.revertNow()
+                reloadLocalStateFromPrefs()
+                binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
+                Toast.makeText(
+                    this@BubbleCustomizeActivity,
+                    R.string.msg_rollback_reverted,
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+            binding.rollbackBanner.rollbackBannerRoot.visibility = View.VISIBLE
+            binding.rollbackBanner.tvRollbackCountdown.text =
+                getString(R.string.rollback_banner_text, left)
+            mainHandler.postDelayed(this, 1000L)
+        }
     }
+
+    private enum class ImageTarget { AVATAR, LAUNCHER_WALL, CHAT_WALL }
+
+    private val pickMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? -> handlePickedImage(uri) }
 
     private val fallbackImageLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        handlePickedAvatar(uri)
-    }
+    ) { uri: Uri? -> handlePickedImage(uri) }
+
+    private val importFontLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? -> handleImportedFont(uri) }
+
+    private val exportThemeLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? -> handleExportTheme(uri) }
+
+    private val importThemeLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? -> handleImportTheme(uri) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,31 +141,119 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         InsetUtils.applySystemBarInsets(
             activity = this,
             topView = binding.topBar,
-            bottomView = binding.scrollBody
+            bottomView = binding.bottomBar
         )
 
         currentConfig = AppPrefs.styleConfig
         currentUiConfig = AppPrefs.discordUiConfig
+        currentThemeState = FloatCordThemeState.loadCurrent()
 
         binding.btnBack.setOnClickListener { finish() }
-        binding.btnResetAll.setOnClickListener {
-            currentConfig = BubbleStyleConfig(customAvatarPath = currentConfig.customAvatarPath)
-            currentUiConfig = DiscordUiConfig()
-            syncControlsFromConfig()
-            commitAndHotReload(showToast = true)
-        }
-        binding.btnApplyNow.setOnClickListener {
-            commitAndHotReload(showToast = true)
-        }
+        binding.btnResetAll.setOnClickListener { confirmResetAll() }
+        binding.btnApplyNow.setOnClickListener { commitAndHotReload(showToast = true) }
 
+        setupRollbackBanner()
+        setupRail()
         setupPreviewDrag()
-        setupPresets()
-        setupShapeChips()
-        setupColorSwatches()
-        setupAvatarButtons()
-        setupSlidersAndSwitches()
-        setupDiscordUiControls()
+        setupThemePane()
+        setupStylePane()
+        setupBackdropPane()
+        setupStudioPane()
+
         syncControlsFromConfig()
+        applyActiveTheme()
+        refreshChatPreviewBitmapAsync()
+        CordBubbleApp.instance.registerStyleListener(this)
+    }
+
+    override fun onStyleChanged() {
+        if (isSelfNotifying || isFinishing || isDestroyed) return
+        mainHandler.post {
+            if (!isFinishing && !isDestroyed) {
+                reloadLocalStateFromPrefs()
+            }
+        }
+    }
+
+    private fun reloadLocalStateFromPrefs() {
+        currentConfig = AppPrefs.styleConfig
+        currentUiConfig = AppPrefs.discordUiConfig
+        currentThemeState = FloatCordThemeState.loadCurrent()
+        syncControlsFromConfig()
+        applyActiveTheme()
+        refreshChatPreviewBitmapAsync()
+    }
+
+    private fun setupRollbackBanner() {
+        binding.rollbackBanner.btnRollbackKeep.setOnClickListener {
+            SafetyRollbackManager.confirmKeep()
+            mainHandler.removeCallbacks(rollbackTickRunnable)
+            binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
+            Toast.makeText(this, R.string.msg_rollback_kept, Toast.LENGTH_SHORT).show()
+        }
+        binding.rollbackBanner.btnRollbackRevert.setOnClickListener {
+            mainHandler.removeCallbacks(rollbackTickRunnable)
+            SafetyRollbackManager.revertNow()
+            reloadLocalStateFromPrefs()
+            binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
+            Toast.makeText(this, R.string.msg_rollback_reverted, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startRollbackCountdown(snapshotJson: String) {
+        SafetyRollbackManager.beginPendingChange(snapshotJson)
+        mainHandler.removeCallbacks(rollbackTickRunnable)
+        mainHandler.post(rollbackTickRunnable)
+    }
+
+    private fun setupRail() {
+        binding.customizeRail.setBorderOnLeft(false)
+        binding.customizeRail.setDestinations(
+            listOf(
+                SwissCollapsibleRail.Destination(PANE_THEME, getString(R.string.rail_tab_theme), R.drawable.ic_palette),
+                SwissCollapsibleRail.Destination(PANE_STYLE, getString(R.string.rail_tab_style), R.drawable.ic_layers),
+                SwissCollapsibleRail.Destination(PANE_BACKDROP, getString(R.string.rail_tab_backdrop), R.drawable.ic_image_pick),
+                SwissCollapsibleRail.Destination(PANE_STUDIO, getString(R.string.rail_tab_studio), R.drawable.ic_code_studio),
+                SwissCollapsibleRail.Destination(NAV_PLUGINS, getString(R.string.rail_plugins), R.drawable.ic_grid_plugins),
+                SwissCollapsibleRail.Destination(NAV_SETTINGS, getString(R.string.rail_settings), R.drawable.ic_settings)
+            ),
+            initialSelectedId = PANE_THEME
+        ) { id ->
+            when (id) {
+                NAV_PLUGINS -> {
+                    binding.customizeRail.setSelected(activePaneId)
+                    startActivity(Intent(this, PluginManagerActivity::class.java))
+                }
+                NAV_SETTINGS -> {
+                    binding.customizeRail.setSelected(activePaneId)
+                    startActivity(Intent(this, SettingsActivity::class.java))
+                }
+                else -> switchPane(id)
+            }
+        }
+        switchPane(PANE_THEME)
+    }
+
+    private fun switchPane(paneId: String) {
+        activePaneId = paneId
+        binding.paneTheme.visibility = if (paneId == PANE_THEME) View.VISIBLE else View.GONE
+        binding.paneStyle.visibility = if (paneId == PANE_STYLE) View.VISIBLE else View.GONE
+        binding.paneBackdrop.visibility = if (paneId == PANE_BACKDROP) View.VISIBLE else View.GONE
+        binding.paneStudio.visibility = if (paneId == PANE_STUDIO) View.VISIBLE else View.GONE
+        binding.customizeRail.setSelected(paneId)
+        if (paneId == PANE_STUDIO && binding.etThemeJson.text.isNullOrBlank()) {
+            refreshThemeJsonEditor()
+        }
+    }
+
+    private fun confirmResetAll() {
+        val snapshot = SafetyRollbackManager.captureSnapshot()
+        currentConfig = BubbleStyleConfig(customAvatarPath = currentConfig.customAvatarPath)
+        currentUiConfig = DiscordUiConfig()
+        currentThemeState = FloatCordThemeState()
+        syncControlsFromConfig()
+        commitAndHotReload(showToast = false)
+        startRollbackCountdown(snapshot)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -96,7 +262,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         var downY = 0f
         var startTx = 0f
         var startTy = 0f
-        val wrap = binding.previewBubbleWrap
+        val wrap = binding.splitPreview.previewBubbleWrap
         wrap.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -108,9 +274,9 @@ class BubbleCustomizeActivity : AppCompatActivity() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val stage = binding.previewStage
-                    val maxX = ((stage.width - v.width) / 2f - 12f).coerceAtLeast(20f)
-                    val maxY = ((stage.height - v.height) / 2f - 20f).coerceAtLeast(20f)
+                    val stage = binding.splitPreview.previewLeftStage
+                    val maxX = ((stage.width - v.width) / 2f - 6f).coerceAtLeast(16f)
+                    val maxY = ((stage.height - v.height) / 2f - 8f).coerceAtLeast(16f)
                     v.translationX = (startTx + (event.rawX - downX)).coerceIn(-maxX, maxX)
                     v.translationY = (startTy + (event.rawY - downY)).coerceIn(-maxY, maxY)
                     true
@@ -121,7 +287,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
                         .scaleY(1f)
                         .translationX(0f)
                         .translationY(0f)
-                        .setDuration(240L)
+                        .setDuration(220L)
                         .start()
                     true
                 }
@@ -130,7 +296,206 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupPresets() {
+    // ------------------------------------------------------------------------
+    // PANE 1: THEME PACKS (16 presets + Material You + Custom Builder)
+    // ------------------------------------------------------------------------
+
+    private fun setupThemePane() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            binding.tvMaterialYouDesc.setText(R.string.theme_material_you_unavailable)
+        }
+        binding.cardMaterialYou.setOnClickListener {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                Toast.makeText(this, R.string.theme_material_you_unavailable, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            updateThemeState {
+                it.copy(name = "Material You", themePackId = ThemePackCatalog.PACK_MATERIAL_YOU)
+            }
+        }
+        binding.chipGroupThemeFilter.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            activeFilterGroup = when (checkedIds.first()) {
+                R.id.chipFilterOled -> ThemeGroup.OLED
+                R.id.chipFilterSoftDark -> ThemeGroup.SOFT_DARK
+                R.id.chipFilterLight -> ThemeGroup.LIGHT
+                R.id.chipFilterCustom -> ThemeGroup.CUSTOM
+                else -> null
+            }
+            renderThemePackGrid()
+        }
+
+        val contrastWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (!isBindingControls) updateCustomContrastLabel()
+            }
+        }
+        listOf(
+            binding.etCustomCanvas,
+            binding.etCustomSurface,
+            binding.etCustomAccent,
+            binding.etCustomText
+        ).forEach { it.addTextChangedListener(contrastWatcher) }
+        binding.switchCustomLight.setOnCheckedChangeListener { _, _ ->
+            if (!isBindingControls) updateCustomContrastLabel()
+        }
+
+        binding.btnApplyCustomTheme.setOnClickListener {
+            val canvasHex = binding.etCustomCanvas.text.toString().trim()
+            val surfaceHex = binding.etCustomSurface.text.toString().trim()
+            val accentHex = binding.etCustomAccent.text.toString().trim()
+            val textHex = binding.etCustomText.text.toString().trim()
+            if (!ThemeTokens.isValidHex(canvasHex) ||
+                !ThemeTokens.isValidHex(surfaceHex) ||
+                !ThemeTokens.isValidHex(accentHex) ||
+                !ThemeTokens.isValidHex(textHex)
+            ) {
+                Toast.makeText(this, R.string.msg_theme_invalid, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val snapshot = SafetyRollbackManager.captureSnapshot()
+            val custom = CustomThemeColors(
+                isLight = binding.switchCustomLight.isChecked,
+                canvasHex = canvasHex,
+                surfaceHex = surfaceHex,
+                accentHex = accentHex,
+                textPrimaryHex = textHex
+            )
+            updateThemeState {
+                it.copy(
+                    name = "Tự phối màu",
+                    themePackId = ThemePackCatalog.PACK_CUSTOM,
+                    customColors = custom
+                )
+            }
+            startRollbackCountdown(snapshot)
+        }
+    }
+
+    private fun updateCustomContrastLabel() {
+        val tokens = currentThemeState.resolveTokens(this)
+        val canvas = ThemeTokens.parseHex(binding.etCustomCanvas.text?.toString(), tokens.canvas)
+        val text = ThemeTokens.parseHex(binding.etCustomText.text?.toString(), tokens.textPrimary)
+        val ratio = ThemeTokens.contrastRatio(text, canvas)
+        if (ratio >= 4.5) {
+            binding.tvContrastStatus.text = getString(R.string.label_contrast_ok, ratio)
+            binding.tvContrastStatus.setTextColor(tokens.textSecondary)
+        } else {
+            binding.tvContrastStatus.text = getString(R.string.label_contrast_low, ratio)
+            binding.tvContrastStatus.setTextColor(tokens.danger)
+        }
+    }
+
+    private fun renderThemePackGrid() {
+        val container = binding.themePackGrid
+        container.removeAllViews()
+        val filter = activeFilterGroup
+        val list = if (filter == null) {
+            ThemePackCatalog.PRESETS
+        } else {
+            ThemePackCatalog.PRESETS.filter { it.group == filter }
+        }
+        binding.cardCustomColors.visibility =
+            if (filter == null || filter == ThemeGroup.CUSTOM) View.VISIBLE else View.GONE
+        binding.cardMaterialYou.visibility =
+            if (filter == null || filter == ThemeGroup.CUSTOM) View.VISIBLE else View.GONE
+
+        if (list.isEmpty()) return
+
+        val activeTokens = currentThemeState.resolveTokens(this)
+        val arch = currentThemeState.archetype
+        val tf = FontEngine.getActiveTypeface(this, currentThemeState.font.family)
+        val inflater = LayoutInflater.from(this)
+        val density = resources.displayMetrics.density
+        val gapPx = OemCompatibilityHelper.dpToPx(this, 8)
+        val cardRad = arch.cardRadiusDp * density
+        val swatchRad = minOf(4f, arch.chipRadiusDp.toFloat()) * density
+
+        val rows = list.chunked(2)
+        rows.forEachIndexed { rowIndex, pair ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (rowIndex > 0) topMargin = gapPx
+                }
+            }
+            pair.forEachIndexed { colIndex, pack ->
+                val card = inflater.inflate(R.layout.item_theme_pack_card, row, false)
+                val selected = (currentThemeState.themePackId == pack.id)
+                val borderW = OemCompatibilityHelper.dpToPx(this, if (selected) 2 else 1)
+                card.background = LauncherThemeApplier.roundedRect(
+                    fill = pack.surface,
+                    stroke = if (selected) activeTokens.accent else pack.border,
+                    radiusPx = cardRad,
+                    strokePx = borderW
+                )
+                card.findViewById<View>(R.id.swatchCanvas).background =
+                    LauncherThemeApplier.roundedRect(pack.canvas, 0, swatchRad, 0)
+                card.findViewById<View>(R.id.swatchSurface).background =
+                    LauncherThemeApplier.roundedRect(pack.surfaceElevated, 0, swatchRad, 0)
+                card.findViewById<View>(R.id.swatchAccent).background =
+                    LauncherThemeApplier.roundedRect(pack.accent, 0, swatchRad, 0)
+                val tvName = card.findViewById<TextView>(R.id.tvPackName)
+                tvName.text = pack.displayName
+                tvName.setTextColor(pack.textPrimary)
+                tvName.typeface = tf
+                val tvMeta = card.findViewById<TextView>(R.id.tvPackMeta)
+                val modeTag = if (pack.isLight) "Sáng" else "Tối"
+                tvMeta.text = String.format("%s • %.1f:1", modeTag, pack.textContrastRatio())
+                tvMeta.setTextColor(pack.textSecondary)
+                tvMeta.typeface = tf
+                card.setOnClickListener {
+                    updateThemeState {
+                        it.copy(name = pack.displayName, themePackId = pack.id)
+                    }
+                }
+                val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                if (colIndex == 1) lp.marginStart = gapPx
+                card.layoutParams = lp
+                row.addView(card)
+            }
+            if (pair.size == 1) {
+                val spacer = View(this)
+                spacer.layoutParams = LinearLayout.LayoutParams(0, 1, 1f).apply {
+                    marginStart = gapPx
+                }
+                row.addView(spacer)
+            }
+            container.addView(row)
+        }
+
+        // Highlight Material You card border when active
+        val mySelected = currentThemeState.themePackId == ThemePackCatalog.PACK_MATERIAL_YOU
+        binding.cardMaterialYou.background = LauncherThemeApplier.roundedRect(
+            fill = activeTokens.surface,
+            stroke = if (mySelected) activeTokens.accent else activeTokens.border,
+            radiusPx = cardRad,
+            strokePx = OemCompatibilityHelper.dpToPx(this, if (mySelected) 2 else maxOf(1, arch.borderWidthDp))
+        )
+    }
+
+    // ------------------------------------------------------------------------
+    // PANE 2: STYLE, ARCHETYPES, BUBBLE & DISCORD INNER UI
+    // ------------------------------------------------------------------------
+
+    private fun setupStylePane() {
+        binding.chipGroupArchetype.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            val arch = when (checkedIds.first()) {
+                R.id.chipArchBento -> UiArchetype.SOFT_BENTO
+                R.id.chipArchTactile -> UiArchetype.TACTILE_HARDWARE
+                R.id.chipArchHud -> UiArchetype.GAMING_HUD_COMPACT
+                R.id.chipArchZalo -> UiArchetype.ZALO_BUBBLE
+                else -> UiArchetype.SWISS_GRID
+            }
+            updateThemeState { it.copy(archetype = arch) }
+        }
+
         binding.btnPresetClassic.setOnClickListener {
             currentConfig = BubbleStyleConfig.presetClassic(currentConfig.customAvatarPath)
             syncControlsFromConfig()
@@ -153,12 +518,15 @@ class BubbleCustomizeActivity : AppCompatActivity() {
                 gamingLiteCss = true,
                 focusChatOnly = true
             )
+            currentThemeState = currentThemeState.copy(
+                name = "AMOLED Pure",
+                themePackId = "amoled_pure",
+                archetype = UiArchetype.GAMING_HUD_COMPACT
+            )
             syncControlsFromConfig()
             commitAndHotReload(showToast = false)
         }
-    }
 
-    private fun setupShapeChips() {
         binding.chipGroupShape.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
             val shape = when (checkedIds.first()) {
@@ -169,10 +537,14 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             }
             updateConfig { it.copy(shape = shape) }
         }
-    }
 
-    private fun setupColorSwatches() {
         val bindSwatch: (View, String, String, String) -> Unit = { view, startHex, endHex, fillHex ->
+            view.background = LauncherThemeApplier.roundedRect(
+                Color.parseColor(fillHex),
+                Color.parseColor(startHex),
+                OemCompatibilityHelper.dpToPx(this, 6).toFloat(),
+                OemCompatibilityHelper.dpToPx(this, 2)
+            )
             view.setOnClickListener {
                 updateConfig {
                     it.copy(
@@ -189,40 +561,15 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         bindSwatch(binding.swatchZalo, "#0068FF", "#0068FF", "#0068FF")
         bindSwatch(binding.swatchEmerald, "#10B981", "#10B981", "#0A0A0A")
         bindSwatch(binding.swatchNeon, "#71717A", "#71717A", "#18181B")
-    }
 
-    private fun setupAvatarButtons() {
-        binding.btnPickAvatar.setOnClickListener {
-            if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(this)) {
-                pickAvatarLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            } else {
-                fallbackImageLauncher.launch("image/*")
-            }
-        }
+        binding.btnPickAvatar.setOnClickListener { launchImagePicker(ImageTarget.AVATAR) }
         binding.btnResetAvatar.setOnClickListener {
             AppPrefs.clearCustomAvatar()
             currentConfig = currentConfig.copy(customAvatarPath = null)
-            renderPreview()
+            renderSplitPreview()
             commitAndHotReload(showToast = false)
         }
-    }
 
-    private fun handlePickedAvatar(uri: Uri?) {
-        if (uri == null) return
-        val savedPath = AppPrefs.saveCustomAvatarFromUri(this, uri)
-        if (savedPath != null) {
-            currentConfig = currentConfig.copy(customAvatarPath = savedPath)
-            renderPreview()
-            commitAndHotReload(showToast = false)
-            Toast.makeText(this, R.string.msg_avatar_saved, Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(this, R.string.msg_avatar_error, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun setupSlidersAndSwitches() {
         val flushOnStop = object : Slider.OnSliderTouchListener {
             override fun onStartTrackingTouch(slider: Slider) {}
             override fun onStopTrackingTouch(slider: Slider) {
@@ -237,8 +584,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             binding.sliderEdgeTuck,
             binding.sliderPanelWidth,
             binding.sliderPanelHeight,
-            binding.sliderPanelAlpha,
-            binding.sliderFontScale
+            binding.sliderPanelAlpha
         ).forEach { it.addOnSliderTouchListener(flushOnStop) }
 
         binding.sliderBubbleSize.addOnChangeListener { _, value, fromUser ->
@@ -296,22 +642,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.switchHaptic.setOnCheckedChangeListener { _, checked ->
             if (!isBindingControls) updateConfig { it.copy(hapticFeedback = checked) }
         }
-    }
 
-    private fun setupDiscordUiControls() {
-        binding.chipGroupInnerTheme.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
-            val theme = when (checkedIds.first()) {
-                R.id.chipThemeAmoled -> DiscordInnerTheme.AMOLED_BLACK
-                R.id.chipThemeSoftDark -> DiscordInnerTheme.SOFT_DARK
-                R.id.chipThemeMidnight -> DiscordInnerTheme.MIDNIGHT
-                else -> DiscordInnerTheme.DEFAULT
-            }
-            updateUiConfig { it.copy(innerTheme = theme) }
-        }
-        binding.sliderFontScale.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateUiConfig(debounce = true) { it.copy(messageFontScalePercent = value.toInt()) }
-        }
         binding.chipGroupDensity.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
             val density = when (checkedIds.first()) {
@@ -354,13 +685,483 @@ class BubbleCustomizeActivity : AppCompatActivity() {
                 updateUiConfig { it.copy(quickScrollPluginEnabled = checked) }
             }
         }
-        binding.btnViewDiagnostics.setOnClickListener {
-            showCoreDiagnosticsDialog()
+    }
+
+    // ------------------------------------------------------------------------
+    // PANE 3: WALLPAPER, PROCEDURAL PATTERNS & FONT ENGINE
+    // ------------------------------------------------------------------------
+
+    private fun setupBackdropPane() {
+        binding.chipGroupPattern.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            val pattern = when (checkedIds.first()) {
+                R.id.chipPatternDot -> WallpaperPattern.DOT_GRID
+                R.id.chipPatternGrid -> WallpaperPattern.FINE_GRID
+                R.id.chipPatternScan -> WallpaperPattern.SCANLINE
+                else -> WallpaperPattern.NONE
+            }
+            updateThemeState { it.copy(wallpaper = it.wallpaper.copy(pattern = pattern)) }
         }
-        binding.btnOpenPluginManager.setOnClickListener {
-            startActivity(Intent(this, PluginManagerActivity::class.java))
+        binding.switchSyncWallpaper.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) {
+                updateThemeState { it.copy(wallpaper = it.wallpaper.copy(syncWallpaper = checked)) }
+            }
+        }
+        binding.btnPickLauncherWall.setOnClickListener { launchImagePicker(ImageTarget.LAUNCHER_WALL) }
+        binding.btnPickChatWall.setOnClickListener { launchImagePicker(ImageTarget.CHAT_WALL) }
+        binding.btnClearWall.setOnClickListener {
+            WallpaperEngine.clearLauncherWallpaper(AppPrefs.appFilesDir())
+            AppPrefs.clearChatWallpaper()
+            previewChatBmp?.let { if (!it.isRecycled) it.recycle() }
+            previewChatBmp = null
+            previewChatBmpVersion = -1L
+            applyActiveTheme()
+            commitAndHotReload(showToast = false)
+            Toast.makeText(this, R.string.msg_wallpaper_cleared, Toast.LENGTH_SHORT).show()
+        }
+
+        val wallTouchFlush = object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) {}
+            override fun onStopTrackingTouch(slider: Slider) {
+                if (slider.id == R.id.sliderLauncherBlur) {
+                    val blur = currentThemeState.wallpaper.launcherBlurPx
+                    WallpaperEngine.reblurLauncherWallpaperAsync(this@BubbleCustomizeActivity, blur) {
+                        if (!isFinishing && !isDestroyed) {
+                            applyActiveTheme()
+                            commitAndHotReload(showToast = false)
+                        }
+                    }
+                } else if (hasPendingCommit) {
+                    commitAndHotReload(showToast = false)
+                }
+            }
+        }
+        listOf(
+            binding.sliderLauncherDim,
+            binding.sliderLauncherBlur,
+            binding.sliderChatDim,
+            binding.sliderChatBlur,
+            binding.sliderFontScale,
+            binding.sliderMsgRadius
+        ).forEach { it.addOnSliderTouchListener(wallTouchFlush) }
+
+        binding.sliderLauncherDim.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && !isBindingControls) {
+                updateThemeState(debounce = true) {
+                    it.copy(wallpaper = it.wallpaper.copy(launcherDimPercent = value.toInt()))
+                }
+            }
+        }
+        binding.sliderLauncherBlur.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && !isBindingControls) {
+                // Only update numeric state while dragging; static StackBlur runs once on release
+                currentThemeState = currentThemeState.copy(
+                    wallpaper = currentThemeState.wallpaper.copy(launcherBlurPx = value.toInt()).clamped()
+                )
+                updateLabels()
+            }
+        }
+        binding.sliderChatDim.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && !isBindingControls) {
+                updateThemeState(debounce = true) {
+                    it.copy(wallpaper = it.wallpaper.copy(chatDimPercent = value.toInt()))
+                }
+            }
+        }
+        binding.sliderChatBlur.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && !isBindingControls) {
+                updateThemeState(debounce = true) {
+                    it.copy(wallpaper = it.wallpaper.copy(chatBlurPx = value.toInt()))
+                }
+            }
+        }
+
+        binding.chipGroupFont.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            val family = when (checkedIds.first()) {
+                R.id.chipFontSans -> "sans"
+                R.id.chipFontSerif -> "serif"
+                R.id.chipFontMono -> "mono"
+                R.id.chipFontCustom -> "custom"
+                else -> "system"
+            }
+            if (family == "custom" && !FontEngine.hasCustomFont(AppPrefs.appFilesDir())) {
+                importFontLauncher.launch(arrayOf("*/*"))
+                return@setOnCheckedStateChangeListener
+            }
+            updateThemeState { it.copy(font = it.font.copy(family = family)) }
+        }
+        binding.btnImportFont.setOnClickListener {
+            importFontLauncher.launch(arrayOf("*/*"))
+        }
+        binding.btnResetFont.setOnClickListener {
+            FontEngine.clearCustomFont(AppPrefs.appFilesDir())
+            updateThemeState { it.copy(font = it.font.copy(family = "system")) }
+            syncControlsFromConfig()
+        }
+        binding.sliderFontScale.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && !isBindingControls) {
+                val scale = value.toInt()
+                currentUiConfig = currentUiConfig.copy(messageFontScalePercent = scale).clamped()
+                updateThemeState(debounce = true) { it.copy(font = it.font.copy(scalePercent = scale)) }
+            }
+        }
+        binding.sliderMsgRadius.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && !isBindingControls) {
+                updateThemeState(debounce = true) { it.copy(font = it.font.copy(messageRadiusPx = value.toInt())) }
+            }
         }
     }
+
+    // ------------------------------------------------------------------------
+    // PANE 4: CODE STUDIO (.fctheme.json, QuickCSS, Inspector & UserScript)
+    // ------------------------------------------------------------------------
+
+    private fun setupStudioPane() {
+        binding.chipGroupStudioTab.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            val tabId = checkedIds.first()
+            binding.studioPaneJson.visibility = if (tabId == R.id.chipStudioJson) View.VISIBLE else View.GONE
+            binding.studioPaneCss.visibility = if (tabId == R.id.chipStudioCss) View.VISIBLE else View.GONE
+            binding.studioPaneScript.visibility = if (tabId == R.id.chipStudioScript) View.VISIBLE else View.GONE
+            if (tabId == R.id.chipStudioJson) refreshThemeJsonEditor()
+        }
+        binding.chipGroupStudioTab.check(R.id.chipStudioJson)
+
+        // Sub-tab 1: JSON
+        binding.btnApplyThemeJson.setOnClickListener {
+            val raw = binding.etThemeJson.text?.toString().orEmpty().trim()
+            if (raw.isBlank()) {
+                Toast.makeText(this, R.string.msg_theme_invalid, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val snapshot = SafetyRollbackManager.captureSnapshot()
+            val (parsed, err) = FloatCordThemeState.importAndValidate(raw)
+            if (parsed == null) {
+                Toast.makeText(this, err ?: getString(R.string.msg_theme_invalid), Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            reloadLocalStateFromPrefs()
+            CordBubbleApp.instance.notifyStyleChanged()
+            startRollbackCountdown(snapshot)
+            Toast.makeText(this, R.string.msg_theme_imported, Toast.LENGTH_SHORT).show()
+        }
+        binding.btnCopyJson.setOnClickListener {
+            copyToClipboard("floatcord-theme", binding.etThemeJson.text?.toString().orEmpty())
+            Toast.makeText(this, "Đã sao chép mã giao diện.", Toast.LENGTH_SHORT).show()
+        }
+        binding.btnPasteJson.setOnClickListener {
+            val txt = readFromClipboard()
+            if (txt.isNotBlank()) binding.etThemeJson.setText(txt)
+        }
+        binding.btnExportThemeFile.setOnClickListener {
+            exportThemeLauncher.launch("floatcord-theme.fctheme.json")
+        }
+        binding.btnImportThemeFile.setOnClickListener {
+            importThemeLauncher.launch(arrayOf("*/*"))
+        }
+
+        // Sub-tab 2: QuickCSS Live
+        val varList = listOf("--fc-canvas", "--fc-surface", "--fc-accent", "--fc-radius", "--fc-font")
+        val gap = OemCompatibilityHelper.dpToPx(this, 6)
+        varList.forEach { cssVar ->
+            val chip = Chip(this).apply {
+                text = cssVar
+                isCheckable = false
+                textSize = 11f
+                setEnsureMinTouchTargetSize(false)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 32)
+                ).apply { marginEnd = gap }
+                setOnClickListener { insertIntoEditor(binding.etQuickCss, "var($cssVar)") }
+            }
+            binding.cssVarsRow.addView(chip)
+        }
+
+        val snippets = listOf(
+            "Ẩn nút gọi DM" to "/* An nut goi thoai/video */\n[aria-label*=\"Voice Call\"], [aria-label*=\"Video Call\"], [aria-label*=\"Cuộc gọi\"] { display: none !important; }",
+            "Bo tròn ảnh chat" to "/* Bo tron anh trong tin nhan */\n[class*=\"imageWrapper_\"] img { border-radius: 14px !important; }",
+            "Phóng to Emoji" to "/* Phong to bieu tuong cam xuc */\n.emoji.jumboable { width: 44px !important; height: 44px !important; }",
+            "Gọn khung trả lời" to "/* Thu gon khoang trong khung tra loi */\n[class*=\"repliedMessage_\"] { margin-bottom: 1px !important; font-size: 11px !important; opacity: 0.85 !important; }",
+            "Ẩn cột thành viên" to "/* An cot thanh vien ben phai */\n[class*=\"membersWrap_\"] { display: none !important; }"
+        )
+        snippets.forEach { (title, cssBody) ->
+            val btn = com.google.android.material.button.MaterialButton(
+                this,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                text = "+ $title"
+                tag = "fc_btn_secondary"
+                textSize = 11.5f
+                isAllCaps = false
+                elevation = 0f
+                minHeight = OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 38)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 38)
+                ).apply { bottomMargin = OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 6) }
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    val existing = binding.etQuickCss.text?.toString().orEmpty()
+                    val next = if (existing.isBlank()) cssBody else "$existing\n\n$cssBody"
+                    binding.etQuickCss.setText(next)
+                    binding.etQuickCss.setSelection(next.length)
+                }
+            }
+            binding.cssSnippetsContainer.addView(btn)
+        }
+
+        binding.btnApplyQuickCss.setOnClickListener {
+            val snapshot = SafetyRollbackManager.captureSnapshot()
+            AppPrefs.quickCssText = binding.etQuickCss.text?.toString().orEmpty()
+            CordBubbleApp.instance.notifyStyleChanged()
+            startRollbackCountdown(snapshot)
+        }
+
+        // Sub-tab 3: Element Inspector & UserScript
+        binding.btnInspectElement.setOnClickListener {
+            if (CordBubbleApp.instance.triggerElementInspector()) {
+                Toast.makeText(this, R.string.msg_inspector_armed, Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, R.string.diag_not_running, Toast.LENGTH_SHORT).show()
+            }
+        }
+        binding.btnApplyUserScript.setOnClickListener {
+            val snapshot = SafetyRollbackManager.captureSnapshot()
+            AppPrefs.userScriptText = binding.etUserScript.text?.toString().orEmpty()
+            CordBubbleApp.instance.notifyStyleChanged()
+            startRollbackCountdown(snapshot)
+        }
+        binding.switchSafeModeStudio.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) {
+                AppPrefs.isSafeModeEnabled = checked
+                CordBubbleApp.instance.notifyStyleChanged()
+            }
+        }
+        binding.btnDisableAllCode.setOnClickListener {
+            SafetyRollbackManager.confirmKeep()
+            mainHandler.removeCallbacks(rollbackTickRunnable)
+            binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
+            AppPrefs.quickCssText = ""
+            AppPrefs.userScriptText = ""
+            AppPrefs.isSafeModeEnabled = true
+            isBindingControls = true
+            binding.etQuickCss.setText("")
+            binding.etUserScript.setText("")
+            binding.switchSafeModeStudio.isChecked = true
+            isBindingControls = false
+            CordBubbleApp.instance.notifyStyleChanged()
+            Toast.makeText(this, R.string.msg_code_disabled, Toast.LENGTH_SHORT).show()
+        }
+        binding.btnViewDiagnostics.setOnClickListener { showCoreDiagnosticsDialog() }
+    }
+
+    private fun refreshThemeJsonEditor() {
+        binding.etThemeJson.setText(
+            currentThemeState.toExportJson(
+                style = currentConfig,
+                quickCss = AppPrefs.quickCssText,
+                userScript = AppPrefs.userScriptText
+            )
+        )
+    }
+
+    private fun insertIntoEditor(editor: EditText, snippet: String) {
+        val start = editor.selectionStart.coerceAtLeast(0)
+        val end = editor.selectionEnd.coerceAtLeast(0)
+        editor.text.replace(minOf(start, end), maxOf(start, end), snippet, 0, snippet.length)
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    private fun readFromClipboard(): String {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+        return cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+    }
+
+    // ------------------------------------------------------------------------
+    // SAF PICKERS
+    // ------------------------------------------------------------------------
+
+    private fun launchImagePicker(target: ImageTarget) {
+        pendingImageTarget = target
+        if (ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(this)) {
+            pickMediaLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } else {
+            fallbackImageLauncher.launch("image/*")
+        }
+    }
+
+    private fun handlePickedImage(uri: Uri?) {
+        if (uri == null) return
+        val target = pendingImageTarget
+        val blurPx = currentThemeState.wallpaper.launcherBlurPx
+        val syncWall = currentThemeState.wallpaper.syncWallpaper
+        ioExecutor.execute {
+            when (target) {
+                ImageTarget.AVATAR -> {
+                    val saved = AppPrefs.saveCustomAvatarFromUri(this, uri)
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (saved != null) {
+                            currentConfig = currentConfig.copy(customAvatarPath = saved)
+                            renderSplitPreview()
+                            commitAndHotReload(showToast = false)
+                            Toast.makeText(this, R.string.msg_avatar_saved, Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, R.string.msg_avatar_error, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                ImageTarget.LAUNCHER_WALL -> {
+                    val saved = WallpaperEngine.saveLauncherWallpaperFromUri(this, uri, blurPx, syncToChat = syncWall)
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (saved != null) {
+                            refreshChatPreviewBitmapAsync()
+                            applyActiveTheme()
+                            commitAndHotReload(showToast = false)
+                            Toast.makeText(this, R.string.msg_launcher_wall_saved, Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, R.string.msg_avatar_error, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                ImageTarget.CHAT_WALL -> {
+                    val saved = AppPrefs.saveChatWallpaperFromUri(this, uri)
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (saved != null) {
+                            AppPrefs.setPluginEnabled("CustomChatWallpaper", true)
+                            refreshChatPreviewBitmapAsync()
+                            commitAndHotReload(showToast = false)
+                            Toast.makeText(this, R.string.msg_wallpaper_saved, Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, R.string.msg_avatar_error, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleImportedFont(uri: Uri?) {
+        if (uri == null) return
+        ioExecutor.execute {
+            val ok = FontEngine.importFontFromUri(this, uri)
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (ok) {
+                    updateThemeState { it.copy(font = it.font.copy(family = "custom")) }
+                    syncControlsFromConfig()
+                    Toast.makeText(this, R.string.msg_font_saved, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, R.string.msg_font_invalid, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun handleExportTheme(uri: Uri?) {
+        if (uri == null) return
+        val json = currentThemeState.toExportJson(
+            style = currentConfig,
+            quickCss = binding.etQuickCss.text?.toString() ?: AppPrefs.quickCssText,
+            userScript = binding.etUserScript.text?.toString() ?: AppPrefs.userScriptText
+        )
+        ioExecutor.execute {
+            val ok = try {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(StandardCharsets.UTF_8))
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+            mainHandler.post {
+                if (!isFinishing && !isDestroyed) {
+                    Toast.makeText(
+                        this,
+                        if (ok) R.string.msg_theme_exported else R.string.msg_backup_failed,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun handleImportTheme(uri: Uri?) {
+        if (uri == null) return
+        ioExecutor.execute {
+            val raw = try {
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).readText()
+                }
+            } catch (_: Exception) {
+                null
+            }
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (raw.isNullOrBlank()) {
+                    Toast.makeText(this, R.string.msg_theme_invalid, Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val snapshot = SafetyRollbackManager.captureSnapshot()
+                val (parsed, err) = FloatCordThemeState.importAndValidate(raw)
+                if (parsed == null) {
+                    Toast.makeText(this, err ?: getString(R.string.msg_theme_invalid), Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                reloadLocalStateFromPrefs()
+                CordBubbleApp.instance.notifyStyleChanged()
+                startRollbackCountdown(snapshot)
+                Toast.makeText(this, R.string.msg_theme_imported, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun refreshChatPreviewBitmapAsync() {
+        val ver = AppPrefs.chatWallpaperVersion
+        if (ver == previewChatBmpVersion) {
+            renderSplitPreview()
+            return
+        }
+        val file = WallpaperEngine.getChatWallpaperFile(AppPrefs.appFilesDir())
+        if (file == null) {
+            previewChatBmp?.let { if (!it.isRecycled) it.recycle() }
+            previewChatBmp = null
+            previewChatBmpVersion = ver
+            renderSplitPreview()
+            return
+        }
+        ioExecutor.execute {
+            val bmp = try {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+            } catch (_: Exception) {
+                null
+            }
+            mainHandler.post {
+                if (isFinishing || isDestroyed) {
+                    bmp?.let { if (!it.isRecycled) it.recycle() }
+                    return@post
+                }
+                previewChatBmp?.let { if (it !== bmp && !it.isRecycled) it.recycle() }
+                previewChatBmp = bmp
+                previewChatBmpVersion = ver
+                renderSplitPreview()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // DIAGNOSTICS, STATE SYNC & LIVE PREVIEW
+    // ------------------------------------------------------------------------
 
     private fun showCoreDiagnosticsDialog() {
         if (!CordBubbleApp.instance.isOverlayServiceRunning) {
@@ -411,30 +1212,70 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateThemeState(debounce: Boolean = false, transform: (FloatCordThemeState) -> FloatCordThemeState) {
+        currentThemeState = transform(currentThemeState)
+        updateLabels()
+        applyActiveTheme()
+        if (debounce) scheduleDebouncedCommit() else commitAndHotReload(showToast = false)
+    }
+
     private fun updateConfig(debounce: Boolean = false, transform: (BubbleStyleConfig) -> BubbleStyleConfig) {
         currentConfig = transform(currentConfig).clamped()
         updateLabels()
-        renderPreview()
+        renderSplitPreview()
         if (debounce) scheduleDebouncedCommit() else commitAndHotReload(showToast = false)
     }
 
     private fun updateUiConfig(debounce: Boolean = false, transform: (DiscordUiConfig) -> DiscordUiConfig) {
         currentUiConfig = transform(currentUiConfig).clamped()
         updateLabels()
-        renderInnerChatPreview()
+        renderSplitPreview()
         if (debounce) scheduleDebouncedCommit() else commitAndHotReload(showToast = false)
     }
 
     private fun scheduleDebouncedCommit() {
         hasPendingCommit = true
-        commitHandler.removeCallbacks(debouncedCommitRunnable)
-        commitHandler.postDelayed(debouncedCommitRunnable, 180L)
+        mainHandler.removeCallbacks(debouncedCommitRunnable)
+        mainHandler.postDelayed(debouncedCommitRunnable, 120L)
+    }
+
+    private fun applyActiveTheme() {
+        LauncherThemeApplier.apply(this, binding.root, currentThemeState)
+        renderThemePackGrid()
+        updateCustomContrastLabel()
+        renderSplitPreview()
     }
 
     private fun syncControlsFromConfig() {
         isBindingControls = true
         val c = currentConfig.clamped()
         val u = currentUiConfig.clamped()
+        val t = currentThemeState
+
+        binding.chipGroupThemeFilter.check(
+            when (activeFilterGroup) {
+                ThemeGroup.OLED -> R.id.chipFilterOled
+                ThemeGroup.SOFT_DARK -> R.id.chipFilterSoftDark
+                ThemeGroup.LIGHT -> R.id.chipFilterLight
+                ThemeGroup.CUSTOM -> R.id.chipFilterCustom
+                null -> R.id.chipFilterAll
+            }
+        )
+        binding.switchCustomLight.isChecked = t.customColors.isLight
+        binding.etCustomCanvas.setText(t.customColors.canvasHex)
+        binding.etCustomSurface.setText(t.customColors.surfaceHex)
+        binding.etCustomAccent.setText(t.customColors.accentHex)
+        binding.etCustomText.setText(t.customColors.textPrimaryHex)
+
+        binding.chipGroupArchetype.check(
+            when (t.archetype) {
+                UiArchetype.SOFT_BENTO -> R.id.chipArchBento
+                UiArchetype.TACTILE_HARDWARE -> R.id.chipArchTactile
+                UiArchetype.GAMING_HUD_COMPACT -> R.id.chipArchHud
+                UiArchetype.ZALO_BUBBLE -> R.id.chipArchZalo
+                UiArchetype.SWISS_GRID -> R.id.chipArchSwiss
+            }
+        )
 
         binding.chipGroupShape.check(
             when (c.shape) {
@@ -445,10 +1286,11 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             }
         )
 
-        // Snap stepped values defensively so Material Slider never throws IllegalStateException
         val safeSize = (44 + ((c.sizeDp - 44) / 2) * 2).coerceIn(44, 88)
         val safeTuck = ((c.edgeTuckPercent / 5) * 5).coerceIn(0, 60)
-        val safeFont = (80 + ((u.messageFontScalePercent - 80) / 5) * 5).coerceIn(80, 130)
+        val safeFont = (80 + ((t.font.scalePercent - 80) / 5) * 5).coerceIn(80, 130)
+        val safeLaunchDim = ((t.wallpaper.launcherDimPercent / 5) * 5).coerceIn(0, 85)
+        val safeChatDim = ((t.wallpaper.chatDimPercent / 5) * 5).coerceIn(0, 85)
 
         binding.sliderBubbleSize.value = safeSize.toFloat()
         binding.sliderBorderWidth.value = c.borderWidthDp.coerceIn(0, 8).toFloat()
@@ -476,16 +1318,6 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.switchBadge.isChecked = c.showUnreadBadge
         binding.switchHaptic.isChecked = c.hapticFeedback
 
-        // Discord inner UI controls
-        binding.chipGroupInnerTheme.check(
-            when (u.innerTheme) {
-                DiscordInnerTheme.AMOLED_BLACK -> R.id.chipThemeAmoled
-                DiscordInnerTheme.SOFT_DARK -> R.id.chipThemeSoftDark
-                DiscordInnerTheme.MIDNIGHT -> R.id.chipThemeMidnight
-                DiscordInnerTheme.DEFAULT -> R.id.chipThemeDefault
-            }
-        )
-        binding.sliderFontScale.value = safeFont.toFloat()
         binding.chipGroupDensity.check(
             when (u.messageDensity) {
                 MessageDensity.COMPACT -> R.id.chipDensityCompact
@@ -504,15 +1336,44 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.switchTelemetryBlock.isChecked = pluginStates["NoClientTelemetry"] ?: u.telemetryBlockEnabled
         binding.switchQuickScrollPlugin.isChecked = pluginStates["NativeMarkAsRead"] ?: u.quickScrollPluginEnabled
 
+        binding.chipGroupPattern.check(
+            when (t.wallpaper.pattern) {
+                WallpaperPattern.DOT_GRID -> R.id.chipPatternDot
+                WallpaperPattern.FINE_GRID -> R.id.chipPatternGrid
+                WallpaperPattern.SCANLINE -> R.id.chipPatternScan
+                WallpaperPattern.NONE -> R.id.chipPatternNone
+            }
+        )
+        binding.switchSyncWallpaper.isChecked = t.wallpaper.syncWallpaper
+        binding.sliderLauncherDim.value = safeLaunchDim.toFloat()
+        binding.sliderLauncherBlur.value = t.wallpaper.launcherBlurPx.coerceIn(0, 16).toFloat()
+        binding.sliderChatDim.value = safeChatDim.toFloat()
+        binding.sliderChatBlur.value = t.wallpaper.chatBlurPx.coerceIn(0, 16).toFloat()
+
+        binding.chipGroupFont.check(
+            when (t.font.family) {
+                "sans" -> R.id.chipFontSans
+                "serif" -> R.id.chipFontSerif
+                "mono" -> R.id.chipFontMono
+                "custom" -> R.id.chipFontCustom
+                else -> R.id.chipFontSystem
+            }
+        )
+        binding.sliderFontScale.value = safeFont.toFloat()
+        binding.sliderMsgRadius.value = t.font.messageRadiusPx.coerceIn(0, 20).toFloat()
+
+        binding.etQuickCss.setText(AppPrefs.quickCssText)
+        binding.etUserScript.setText(AppPrefs.userScriptText)
+        binding.switchSafeModeStudio.isChecked = AppPrefs.isSafeModeEnabled
+        refreshThemeJsonEditor()
+
         isBindingControls = false
         updateLabels()
-        renderPreview()
-        renderInnerChatPreview()
     }
 
     private fun updateLabels() {
         val c = currentConfig
-        val u = currentUiConfig
+        val t = currentThemeState
         binding.tvBubbleSize.text = getString(R.string.label_bubble_size, c.sizeDp)
         binding.tvBorderWidth.text = getString(R.string.label_border_width, c.borderWidthDp)
         binding.tvActiveAlpha.text = getString(R.string.label_bubble_alpha, c.activeAlphaPercent)
@@ -521,64 +1382,127 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.tvPanelWidth.text = getString(R.string.label_panel_width, c.panelWidthPercent)
         binding.tvPanelHeight.text = getString(R.string.label_panel_height, c.panelHeightPercent)
         binding.tvPanelAlpha.text = getString(R.string.label_panel_alpha, c.panelAlphaPercent)
-        binding.tvFontScale.text = getString(R.string.label_font_scale, u.messageFontScalePercent)
+        binding.tvLauncherDim.text = getString(R.string.label_launcher_dim, t.wallpaper.launcherDimPercent)
+        binding.tvLauncherBlur.text = getString(R.string.label_launcher_blur, t.wallpaper.launcherBlurPx)
+        binding.tvChatDim.text = getString(R.string.label_chat_dim, t.wallpaper.chatDimPercent)
+        binding.tvChatBlur.text = getString(R.string.label_chat_blur, t.wallpaper.chatBlurPx)
+        binding.tvFontScale.text = getString(R.string.label_font_scale, t.font.scalePercent)
+        binding.tvMsgRadius.text = getString(R.string.label_msg_radius, t.font.messageRadiusPx)
     }
 
-    private fun renderPreview() {
+    private fun renderSplitPreview() {
+        val p = binding.splitPreview
         val c = currentConfig
-        val px = OemCompatibilityHelper.dpToPx(this, c.sizeDp + 8)
-        val lp = binding.previewBubbleWrap.layoutParams
-        lp.width = px
-        lp.height = px
-        binding.previewBubbleWrap.layoutParams = lp
-        binding.previewBubbleWrap.alpha = c.activeAlphaPercent / 100f
-        binding.previewBubble.applyStyle(c)
-        binding.previewBadge.visibility = if (c.showUnreadBadge) View.VISIBLE else View.GONE
-        renderInnerChatPreview()
-    }
+        val t = currentThemeState
+        val tokens = t.resolveTokens(this)
+        val arch = t.archetype
+        val tf = FontEngine.getActiveTypeface(this, t.font.family)
+        val density = resources.displayMetrics.density
 
-    private fun renderInnerChatPreview() {
-        val u = currentUiConfig
-        val bgHex = when (u.innerTheme) {
-            DiscordInnerTheme.AMOLED_BLACK -> "#000000"
-            DiscordInnerTheme.SOFT_DARK -> "#18191C"
-            DiscordInnerTheme.MIDNIGHT -> "#0F172A"
-            DiscordInnerTheme.DEFAULT -> "#313338"
+        p.previewDivider.setBackgroundColor(tokens.border)
+
+        // Left Stage (Bubble + Chat Sample over Chat Wallpaper/Pattern)
+        val chatBmp = previewChatBmp
+        if (chatBmp != null && !chatBmp.isRecycled) {
+            p.previewLeftStage.background = ColorDrawable(tokens.canvas)
+            p.previewLeftWallpaper.visibility = View.VISIBLE
+            p.previewLeftWallpaper.setImageBitmap(chatBmp)
+            val dimA = (t.wallpaper.chatDimPercent.coerceIn(0, 85) * 255) / 100
+            val base = if (tokens.isLight) Color.WHITE else Color.BLACK
+            p.previewLeftDimOverlay.setBackgroundColor(Color.argb(dimA, Color.red(base), Color.green(base), Color.blue(base)))
+        } else {
+            p.previewLeftWallpaper.visibility = View.GONE
+            p.previewLeftDimOverlay.setBackgroundColor(Color.TRANSPARENT)
+            p.previewLeftStage.background = if (t.wallpaper.pattern != WallpaperPattern.NONE) {
+                WallpaperEngine.PatternDrawable(density, t.wallpaper.pattern, tokens.canvas, tokens.textMuted)
+            } else {
+                ColorDrawable(tokens.canvas)
+            }
         }
-        val inputHex = when (u.innerTheme) {
-            DiscordInnerTheme.AMOLED_BLACK -> "#111214"
-            DiscordInnerTheme.SOFT_DARK -> "#23252A"
-            DiscordInnerTheme.MIDNIGHT -> "#1E293B"
-            DiscordInnerTheme.DEFAULT -> "#383A40"
+
+        val bubblePx = OemCompatibilityHelper.dpToPx(this, (c.sizeDp.coerceIn(44, 68)) + 8)
+        p.previewBubbleWrap.layoutParams = p.previewBubbleWrap.layoutParams.apply {
+            width = bubblePx
+            height = bubblePx
         }
-        val radius = OemCompatibilityHelper.dpToPx(this, 8).toFloat()
-        binding.innerChatPreviewBox.background = GradientDrawable().apply {
-            setColor(Color.parseColor(bgHex))
-            cornerRadius = radius
-            setStroke(OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 1), Color.parseColor("#262626"))
+        p.previewBubbleWrap.alpha = c.activeAlphaPercent / 100f
+        p.previewBubble.applyStyle(c)
+        p.previewBadge.visibility = if (c.showUnreadBadge) View.VISIBLE else View.GONE
+        p.previewBadge.backgroundTintList = android.content.res.ColorStateList.valueOf(tokens.danger)
+
+        val msgRad = (if (arch.chatBubbleMode) 16 else t.font.messageRadiusPx) * density
+        val msgScale = t.font.scalePercent / 100f
+        p.previewChatOther.background = LauncherThemeApplier.roundedRect(tokens.chatOtherBg, tokens.border, msgRad, OemCompatibilityHelper.dpToPx(this, 1))
+        p.previewChatOther.setTextColor(tokens.textPrimary)
+        p.previewChatOther.textSize = 9.5f * msgScale
+        p.previewChatOther.typeface = tf
+
+        p.previewChatSelf.background = LauncherThemeApplier.roundedRect(tokens.chatSelfBg, tokens.accent, msgRad, OemCompatibilityHelper.dpToPx(this, 1))
+        p.previewChatSelf.setTextColor(tokens.textPrimary)
+        p.previewChatSelf.textSize = 9.5f * msgScale
+        p.previewChatSelf.typeface = tf
+
+        // Right Stage (Mini Launcher Card over Pre-Blurred Launcher Wallpaper/Pattern)
+        val launchBmp = WallpaperEngine.loadLauncherBitmapCached(this, t.wallpaper.launcherBlurPx)
+        if (launchBmp != null && !launchBmp.isRecycled) {
+            val bmpD = BitmapDrawable(resources, launchBmp).apply { gravity = Gravity.FILL }
+            val dimA = (t.wallpaper.launcherDimPercent.coerceIn(0, 85) * 255) / 100
+            val base = if (tokens.isLight) Color.WHITE else Color.BLACK
+            val scrim = ColorDrawable(Color.argb(dimA, Color.red(base), Color.green(base), Color.blue(base)))
+            p.previewRightStage.background = LayerDrawable(arrayOf(bmpD, scrim))
+            p.previewRightWallpaper.visibility = View.GONE
+            p.previewRightDimOverlay.setBackgroundColor(Color.TRANSPARENT)
+        } else {
+            p.previewRightWallpaper.visibility = View.GONE
+            p.previewRightDimOverlay.setBackgroundColor(Color.TRANSPARENT)
+            p.previewRightStage.background = if (t.wallpaper.pattern != WallpaperPattern.NONE) {
+                WallpaperEngine.PatternDrawable(density, t.wallpaper.pattern, tokens.canvas, tokens.textMuted)
+            } else {
+                ColorDrawable(tokens.canvas)
+            }
         }
-        binding.innerPreviewInput.background = GradientDrawable().apply {
-            setColor(Color.parseColor(inputHex))
-            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 4).toFloat()
-            val strokeColor = if (u.syncInputAccent) currentConfig.borderColorStart else Color.parseColor("#262626")
-            setStroke(OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 1), strokeColor)
+
+        val strokePx = if (arch.showBorders) OemCompatibilityHelper.dpToPx(this, arch.borderWidthDp) else 0
+        p.previewLauncherCard.background = LauncherThemeApplier.roundedRect(tokens.surface, tokens.border, arch.cardRadiusDp * density, strokePx)
+        p.previewLauncherTitle.setTextColor(tokens.textPrimary)
+        p.previewLauncherTitle.typeface = tf
+        p.previewLauncherSub.setTextColor(tokens.textSecondary)
+        p.previewLauncherSub.typeface = tf
+
+        p.previewLauncherBtn.background = LauncherThemeApplier.roundedRect(tokens.accent, 0, arch.buttonRadiusDp * density, 0)
+        p.previewLauncherBtn.setTextColor(tokens.accentInk)
+        p.previewLauncherBtn.typeface = tf
+
+        p.previewLauncherChip.background = LauncherThemeApplier.roundedRect(tokens.surfaceElevated, tokens.border, arch.chipRadiusDp * density, OemCompatibilityHelper.dpToPx(this, 1))
+        p.previewLauncherChip.setTextColor(tokens.textPrimary)
+        p.previewLauncherChip.typeface = tf
+
+        p.previewLauncherArchLabel.text = arch.labelVi
+        p.previewLauncherArchLabel.setTextColor(tokens.textMuted)
+        p.previewLauncherArchLabel.typeface = tf
+
+        p.previewLauncherSwitchTrack.background = GradientDrawable().apply {
+            setColor(tokens.accent)
+            cornerRadius = 10f * density
         }
-        binding.innerPreviewAvatar.visibility = if (u.hideMessageAvatars) View.GONE else View.VISIBLE
-        binding.innerPreviewMessage.textSize = 13f * (u.messageFontScalePercent / 100f)
-        val padV = when (u.messageDensity) {
-            MessageDensity.COMPACT -> 0
-            MessageDensity.BALANCED -> OemCompatibilityHelper.dpToPx(this, 3)
-            MessageDensity.COMFORTABLE -> OemCompatibilityHelper.dpToPx(this, 7)
+        p.previewLauncherSwitchThumb.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(tokens.accentInk)
         }
-        binding.innerPreviewMessage.setPadding(0, padV, 0, padV)
     }
 
     private fun commitAndHotReload(showToast: Boolean) {
-        commitHandler.removeCallbacks(debouncedCommitRunnable)
+        mainHandler.removeCallbacks(debouncedCommitRunnable)
         hasPendingCommit = false
         AppPrefs.styleConfig = currentConfig
         AppPrefs.discordUiConfig = currentUiConfig
-        CordBubbleApp.instance.notifyStyleChanged()
+        FloatCordThemeState.saveCurrent(currentThemeState)
+        isSelfNotifying = true
+        try {
+            CordBubbleApp.instance.notifyStyleChanged()
+        } finally {
+            isSelfNotifying = false
+        }
         if (showToast) {
             Toast.makeText(this, R.string.msg_style_applied, Toast.LENGTH_SHORT).show()
         }
@@ -590,7 +1514,14 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         isBindingControls = true
         binding.switchTelemetryBlock.isChecked = pluginStates["NoClientTelemetry"] ?: currentUiConfig.telemetryBlockEnabled
         binding.switchQuickScrollPlugin.isChecked = pluginStates["NativeMarkAsRead"] ?: currentUiConfig.quickScrollPluginEnabled
+        binding.switchSafeModeStudio.isChecked = AppPrefs.isSafeModeEnabled
         isBindingControls = false
+        if (SafetyRollbackManager.hasPendingRollback()) {
+            mainHandler.removeCallbacks(rollbackTickRunnable)
+            mainHandler.post(rollbackTickRunnable)
+        } else {
+            binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
+        }
     }
 
     override fun onPause() {
@@ -601,8 +1532,20 @@ class BubbleCustomizeActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        commitHandler.removeCallbacksAndMessages(null)
-        binding.previewBubble.release()
+        CordBubbleApp.instance.unregisterStyleListener(this)
+        mainHandler.removeCallbacksAndMessages(null)
+        ioExecutor.shutdownNow()
+        previewChatBmp?.let { if (!it.isRecycled) it.recycle() }
+        previewChatBmp = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val PANE_THEME = "theme"
+        private const val PANE_STYLE = "style"
+        private const val PANE_BACKDROP = "backdrop"
+        private const val PANE_STUDIO = "studio"
+        private const val NAV_PLUGINS = "plugins"
+        private const val NAV_SETTINGS = "settings"
     }
 }

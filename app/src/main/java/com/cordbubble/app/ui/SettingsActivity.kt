@@ -21,7 +21,7 @@ import com.cordbubble.app.service.BubbleOverlayService
 import com.cordbubble.app.web.WebViewSessionHelper
 import java.io.File
 
-class SettingsActivity : AppCompatActivity() {
+class SettingsActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener {
 
     private lateinit var binding: ActivitySettingsBinding
     private var availableUpdate: AppUpdateManager.UpdateInfo? = null
@@ -39,6 +39,8 @@ class SettingsActivity : AppCompatActivity() {
         )
 
         binding.btnBack.setOnClickListener { finish() }
+        CordBubbleApp.instance.registerStyleListener(this)
+        com.cordbubble.app.core.theme.LauncherThemeApplier.apply(this, binding.root)
         binding.tvVersionFooter.text = getString(R.string.version_format, BuildConfig.VERSION_NAME)
         binding.tvCurrentVersion.text = getString(
             R.string.update_current_version,
@@ -207,6 +209,19 @@ class SettingsActivity : AppCompatActivity() {
                 triggerManualUpdateCheck()
             }
         }
+    }
+
+    override fun onStyleChanged() {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                com.cordbubble.app.core.theme.LauncherThemeApplier.apply(this, binding.root)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        CordBubbleApp.instance.unregisterStyleListener(this)
+        super.onDestroy()
     }
 
     override fun onResume() {

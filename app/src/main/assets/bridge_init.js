@@ -391,11 +391,12 @@
 
     window.__cordBubbleSetCompactCss = function (enabled, cssText) {
         var text = typeof cssText === "string" ? cssText : "";
-        if (window.__CordBubbleCore && window.__CordBubbleCore.styles) {
-            if (typeof window.__CordBubbleCore.styles.setCompactCss === "function") {
-                window.__CordBubbleCore.styles.setCompactCss(!!enabled, text);
+        var core = window.__FloatCordCore || window.__CordBubbleCore;
+        if (core && core.styles) {
+            if (typeof core.styles.setCompactCss === "function") {
+                core.styles.setCompactCss(!!enabled, text);
             } else {
-                window.__CordBubbleCore.styles.setLayer("cb-layer-2-base", !!enabled, text);
+                core.styles.setLayer("fc-layer-2-base", !!enabled, text);
             }
             return;
         }
@@ -404,8 +405,9 @@
 
     window.__cordBubbleSetDynamicUiCss = function (enabled, cssText) {
         var text = typeof cssText === "string" ? cssText : "";
-        if (window.__CordBubbleCore && window.__CordBubbleCore.styles) {
-            window.__CordBubbleCore.styles.setLayer("cb-layer-3-layout", !!enabled, text);
+        var core = window.__FloatCordCore || window.__CordBubbleCore;
+        if (core && core.styles) {
+            core.styles.setLayer("fc-layer-3-layout", !!enabled, text);
             return;
         }
         upsertStyleTag(DYNAMIC_UI_STYLE_ID, !!enabled, text);
@@ -413,10 +415,12 @@
 
     window.__cordBubbleApplyBootConfig = function (cfg) {
         if (!cfg || typeof cfg !== "object") return false;
+        window.__FLOATCORD_BOOT_CONFIG__ = cfg;
         window.__CORDBUBBLE_BOOT_CONFIG__ = cfg;
-        if (window.__CordBubbleCore && typeof window.__CordBubbleCore.applyConfig === "function") {
+        var core = window.__FloatCordCore || window.__CordBubbleCore;
+        if (core && typeof core.applyConfig === "function") {
             try {
-                window.__CordBubbleCore.applyConfig(cfg);
+                core.applyConfig(cfg);
                 return true;
             } catch (_e) {}
         }

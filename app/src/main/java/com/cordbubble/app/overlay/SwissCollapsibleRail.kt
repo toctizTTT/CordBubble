@@ -36,10 +36,11 @@ class SwissCollapsibleRail @JvmOverloads constructor(
         val showDot: Boolean = false
     )
 
-    private val collapsedWidthPx = OemCompatibilityHelper.dpToPx(context, 60)
-    private val expandedWidthPx = OemCompatibilityHelper.dpToPx(context, 176)
+    private val collapsedWidthPx = OemCompatibilityHelper.dpToPx(context, 58)
+    private val expandedWidthPx = OemCompatibilityHelper.dpToPx(context, 172)
     private val inflater = LayoutInflater.from(context)
 
+    private val railInner: View
     private val itemsContainer: LinearLayout
     private val tvBrandTitle: TextView
     private val ivChevron: ImageView
@@ -51,6 +52,13 @@ class SwissCollapsibleRail @JvmOverloads constructor(
     private var isExpanded: Boolean = false
     private var onSelect: ((String) -> Unit)? = null
     private var onExpandedChanged: ((Boolean) -> Unit)? = null
+
+    private var themePrimaryText: Int = ContextCompat.getColor(context, R.color.text_primary)
+    private var themeSecondaryText: Int = ContextCompat.getColor(context, R.color.text_secondary)
+    private var themeActiveBg: Int = ContextCompat.getColor(context, R.color.bg_chip)
+    private var themeAccent: Int = ContextCompat.getColor(context, R.color.brand_red)
+    private var themeSurface: Int = ContextCompat.getColor(context, R.color.bg_surface)
+    private var themeBorder: Int = ContextCompat.getColor(context, R.color.border_subtle)
 
     private val widthHolder = FloatValueHolder(collapsedWidthPx.toFloat())
     private val widthSpring = SpringAnimation(widthHolder).apply {
@@ -70,6 +78,7 @@ class SwissCollapsibleRail @JvmOverloads constructor(
     init {
         inflater.inflate(R.layout.view_collapsible_rail, this, true)
         elevation = 0f
+        railInner = findViewById(R.id.railInner)
         itemsContainer = findViewById(R.id.railItemsContainer)
         tvBrandTitle = findViewById(R.id.tvRailBrandTitle)
         ivChevron = findViewById(R.id.ivRailChevron)
@@ -178,20 +187,47 @@ class SwissCollapsibleRail @JvmOverloads constructor(
 
     fun isRailExpanded(): Boolean = isExpanded
 
+    fun applyTheme(
+        tokens: com.cordbubble.app.core.theme.ThemeTokens,
+        archetype: com.cordbubble.app.core.theme.UiArchetype
+    ) {
+        themePrimaryText = tokens.textPrimary
+        themeSecondaryText = tokens.textSecondary
+        themeActiveBg = tokens.surfaceElevated
+        themeAccent = tokens.accent
+        themeSurface = tokens.surface
+        themeBorder = tokens.border
+
+        railInner.setBackgroundColor(themeSurface)
+        borderLine.setBackgroundColor(themeBorder)
+        tvBrandTitle.setTextColor(themePrimaryText)
+        ivChevron.imageTintList = ColorStateList.valueOf(themeSecondaryText)
+        val lp = borderLine.layoutParams
+        if (lp != null) {
+            lp.width = if (archetype.showBorders) {
+                OemCompatibilityHelper.dpToPx(context, maxOf(1, archetype.borderWidthDp))
+            } else {
+                OemCompatibilityHelper.dpToPx(context, 1)
+            }
+            borderLine.layoutParams = lp
+        }
+        applySelectionVisuals()
+    }
+
     private fun applySelectionVisuals() {
-        val primaryText = ContextCompat.getColor(context, R.color.text_primary)
-        val secondaryText = ContextCompat.getColor(context, R.color.text_secondary)
-        val activeBg = 0xFF1E1E20.toInt()
         val transparent = 0x00000000
 
         rowViews.forEach { (id, row) ->
             val active = (id == selectedId)
-            row.findViewById<View>(R.id.railIndicator).visibility = if (active) View.VISIBLE else View.INVISIBLE
-            row.setBackgroundColor(if (active) activeBg else transparent)
+            val indicator = row.findViewById<View>(R.id.railIndicator)
+            indicator.setBackgroundColor(themeAccent)
+            indicator.visibility = if (active) View.VISIBLE else View.INVISIBLE
+            row.findViewById<View>(R.id.railDot).backgroundTintList = ColorStateList.valueOf(themeAccent)
+            row.setBackgroundColor(if (active) themeActiveBg else transparent)
             row.findViewById<ImageView>(R.id.ivRailIcon).imageTintList =
-                ColorStateList.valueOf(if (active) primaryText else secondaryText)
+                ColorStateList.valueOf(if (active) themePrimaryText else themeSecondaryText)
             row.findViewById<TextView>(R.id.tvRailLabel).setTextColor(
-                if (active) primaryText else secondaryText
+                if (active) themePrimaryText else themeSecondaryText
             )
         }
     }

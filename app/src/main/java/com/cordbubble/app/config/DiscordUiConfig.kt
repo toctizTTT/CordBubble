@@ -106,8 +106,15 @@ data class DiscordUiConfig(
         isLandscape: Boolean = false,
         enabledPluginsOverride: Map<String, Boolean>? = null,
         quickCss: String = AppPrefs.quickCssText,
-        otaRulesJson: String? = null
+        otaRulesJson: String? = null,
+        themeTokens: com.cordbubble.app.core.theme.ThemeTokens? = null,
+        themeState: com.cordbubble.app.core.theme.FloatCordThemeState = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
     ): String {
+        val tokens = themeTokens ?: com.cordbubble.app.core.theme.ThemePackCatalog.resolve(
+            com.cordbubble.app.CordBubbleApp.instance,
+            themeState.themePackId,
+            themeState.customColors
+        )
         val accentHex = String.format("#%06X", 0xFFFFFF and accentColorInt)
         val mergedPlugins = (enabledPluginsOverride ?: AppPrefs.getEnabledPluginsMap()).toMutableMap()
         if (!safeMode && isLandscape && (mergedPlugins["ContextAwareAutoProfile"] ?: true)) {
@@ -117,9 +124,25 @@ data class DiscordUiConfig(
         for ((k, v) in mergedPlugins) pluginsJson.put(k, v && !safeMode)
 
         val settingsObj = AppPrefs.getPluginSettingsObject()
-        if (!safeMode && mergedPlugins["CustomChatWallpaper"] == true) {
-            AppPrefs.loadChatWallpaperDataUri()?.let { settingsObj.put("wallpaperDataUri", it) }
+        val filesDir = AppPrefs.appFilesDir()
+        // Same-origin virtual URLs (NO Base64 IPC bloat!)
+        val chatWallUrl = AppPrefs.getChatWallpaperLocalUrl()
+        if (!safeMode && mergedPlugins["CustomChatWallpaper"] == true && chatWallUrl != null) {
+            settingsObj.put("chatWallpaperUrl", chatWallUrl)
+        } else {
+            settingsObj.remove("chatWallpaperUrl")
         }
+        settingsObj.remove("wallpaperDataUri")
+        val fontUrl = com.cordbubble.app.core.theme.FontEngine.getCustomFontLocalUrl(filesDir)
+        if (themeState.font.family == "custom" && fontUrl != null) {
+            settingsObj.put("customFontUrl", fontUrl)
+        } else {
+            settingsObj.remove("customFontUrl")
+        }
+        settingsObj.put("fontFamily", themeState.font.family)
+        settingsObj.put("messageRadiusPx", themeState.font.messageRadiusPx)
+        settingsObj.put("wallpaperDimPercent", themeState.wallpaper.chatDimPercent)
+        settingsObj.put("wallpaperBlurPx", themeState.wallpaper.chatBlurPx)
         if (mergedPlugins["DynamicSystemTheme"] == true) {
             settingsObj.put("dynamicAccentHex", accentHex)
         }
@@ -131,13 +154,38 @@ data class DiscordUiConfig(
             put("isLandscape", isLandscape)
             put("enabledPlugins", pluginsJson)
             put("pluginSettings", settingsObj)
+            put("theme", JSONObject().apply {
+                put("id", tokens.id)
+                put("isLight", tokens.isLight)
+                put("canvas", tokens.toHex(tokens.canvas))
+                put("surface", tokens.toHex(tokens.surface))
+                put("surfaceElevated", tokens.toHex(tokens.surfaceElevated))
+                put("border", tokens.toHex(tokens.border))
+                put("textPrimary", tokens.toHex(tokens.textPrimary))
+                put("textSecondary", tokens.toHex(tokens.textSecondary))
+                put("textMuted", tokens.toHex(tokens.textMuted))
+                put("accent", tokens.toHex(tokens.accent))
+                put("accentInk", tokens.toHex(tokens.accentInk))
+                put("danger", tokens.toHex(tokens.danger))
+                put("chatSelfBg", tokens.toHex(tokens.chatSelfBg))
+                put("chatOtherBg", tokens.toHex(tokens.chatOtherBg))
+            })
+            put("archetype", JSONObject().apply {
+                put("key", themeState.archetype.key)
+                put("cardRadiusDp", themeState.archetype.cardRadiusDp)
+                put("chatBubbleMode", themeState.archetype.chatBubbleMode)
+            })
             put("tokens", JSONObject().apply {
-                put("bg", innerTheme.opaqueBgHex())
-                put("input", innerTheme.opaqueInputHex())
-                put("accent", accentHex)
-                put("textScale", messageFontScalePercent.coerceIn(80, 130))
+                put("bg", tokens.toHex(tokens.canvas))
+                put("input", tokens.toHex(tokens.surfaceElevated))
+                put("accent", tokens.toHex(tokens.accent))
+                put("textScale", themeState.font.scalePercent.coerceIn(80, 130))
                 put("density", messageDensity.key)
-                put("radius", "8px")
+                put("radius", "${themeState.font.messageRadiusPx}px")
+                put("isLight", tokens.isLight)
+                put("pattern", themeState.wallpaper.pattern.key)
+                put("fontFamily", themeState.font.family)
+                if (fontUrl != null) put("customFontUrl", fontUrl)
             })
             put("quickCss", if (safeMode) "" else quickCss)
             if (!otaRulesJson.isNullOrBlank()) {
@@ -146,11 +194,25 @@ data class DiscordUiConfig(
         }.toString()
     }
 
-    fun buildDynamicCss(accentColorInt: Int): String {
-        val accentHex = String.format("#%06X", 0xFFFFFF and accentColorInt)
-        val bgHex = innerTheme.opaqueBgHex()
-        val inputHex = innerTheme.opaqueInputHex()
-        val sb = StringBuilder(2048)
+    fun buildDynamicCss(
+        accentColorInt: Int,
+        themeTokens: com.cordbubble.app.core.theme.ThemeTokens? = null,
+        themeState: com.cordbubble.app.core.theme.FloatCordThemeState = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+    ): String {
+        val tokens = themeTokens ?: com.cordbubble.app.core.theme.ThemePackCatalog.resolve(
+            com.cordbubble.app.CordBubbleApp.instance,
+            themeState.themePackId,
+            themeState.customColors
+        )
+        val accentHex = tokens.toHex(tokens.accent)
+        val bgHex = tokens.toHex(tokens.canvas)
+        val surfaceHex = tokens.toHex(tokens.surface)
+        val inputHex = tokens.toHex(tokens.surfaceElevated)
+        val borderHex = tokens.toHex(tokens.border)
+        val textHex = tokens.toHex(tokens.textPrimary)
+        val textSecHex = tokens.toHex(tokens.textSecondary)
+        val textMutedHex = tokens.toHex(tokens.textMuted)
+        val sb = StringBuilder(3072)
 
         // 1. Opaque 100% background across root & chat layers (prevents see-through text)
         sb.append(
@@ -159,10 +221,13 @@ data class DiscordUiConfig(
             [class*="chat_"], [class*="chatContent_"],
             [class*="messagesWrapper_"], [class*="scroller_"], [class*="form_"] {
                 background-color: $bgHex !important;
+                color: $textHex !important;
                 overscroll-behavior: contain !important;
             }
             [class*="channelTextArea_"], [class*="scrollableContainer_"] {
                 background-color: $inputHex !important;
+                border: ${themeState.archetype.borderWidthDp}px solid $borderHex !important;
+                border-radius: ${themeState.font.messageRadiusPx}px !important;
             }
             [class*="scrollerContent_"] {
                 padding-bottom: 28px !important;
@@ -170,15 +235,50 @@ data class DiscordUiConfig(
             """.trimIndent()
         ).append('\n')
 
-        if (innerTheme == DiscordInnerTheme.AMOLED_BLACK) {
+        // Light-theme protection: flip Discord Web semantic colors so text NEVER blends into white bg!
+        if (tokens.isLight) {
             sb.append(
                 """
-                [class*="message_"]:hover {
-                    background-color: rgba(255,255,255,0.04) !important;
+                :root, .theme-dark, .theme-light {
+                    --background-primary: $bgHex !important;
+                    --background-secondary: $surfaceHex !important;
+                    --background-tertiary: $inputHex !important;
+                    --channeltextarea-background: $inputHex !important;
+                    --text-normal: $textHex !important;
+                    --text-muted: $textMutedHex !important;
+                    --header-primary: $textHex !important;
+                    --header-secondary: $textSecHex !important;
+                    --interactive-normal: $textSecHex !important;
+                    --interactive-hover: $textHex !important;
+                    --interactive-active: $textHex !important;
+                    --channel-icon: $textSecHex !important;
+                    --channels-default: $textSecHex !important;
+                }
+                [class*="messageContent_"], [class*="markup_"], [class*="slateTextArea_"] {
+                    color: $textHex !important;
+                }
+                [class*="placeholder_"] {
+                    color: $textMutedHex !important;
                 }
                 """.trimIndent()
             ).append('\n')
         }
+
+        // Procedural lightweight CSS pattern (0 image / 0 network)
+        val patternCss = com.cordbubble.app.core.theme.WallpaperEngine.buildChatPatternCss(themeState.wallpaper.pattern, tokens)
+        if (patternCss.isNotBlank()) {
+            sb.append(
+                """
+                [class*="messagesWrapper_"] {
+                    $patternCss
+                }
+                """.trimIndent()
+            ).append('\n')
+        }
+
+        // Highlight hover row cleanly for both dark & light themes
+        val hoverTint = if (tokens.isLight) "rgba(0,0,0,0.04)" else "rgba(255,255,255,0.04)"
+        sb.append("[class*=\"message_\"]:hover { background-color: $hoverTint !important; }\n")
 
         // 2. Focus chat only — strictly scoped outer columns so popups/autocomplete NEVER disappear
         if (focusChatOnly) {
@@ -225,7 +325,7 @@ data class DiscordUiConfig(
         }
 
         // 4. Font scale
-        val scale = messageFontScalePercent.coerceIn(80, 130)
+        val scale = themeState.font.scalePercent.coerceIn(80, 130)
         sb.append(
             """
             [class*="messageContent_"], [class*="markup_"] {

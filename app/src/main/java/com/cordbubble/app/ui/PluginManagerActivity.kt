@@ -31,7 +31,7 @@ import com.cordbubble.app.overlay.SwissCollapsibleRail
 import com.google.android.material.materialswitch.MaterialSwitch
 import org.json.JSONObject
 
-class PluginManagerActivity : AppCompatActivity() {
+class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener {
 
     private lateinit var binding: ActivityPluginManagerBinding
     private var selectedCategory: PluginCategory? = null
@@ -145,6 +145,21 @@ class PluginManagerActivity : AppCompatActivity() {
 
         updateRulesMetaLabel()
         renderPluginList()
+        CordBubbleApp.instance.registerStyleListener(this)
+        com.cordbubble.app.core.theme.LauncherThemeApplier.apply(this, binding.root)
+    }
+
+    override fun onStyleChanged() {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                com.cordbubble.app.core.theme.LauncherThemeApplier.apply(this, binding.root)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        CordBubbleApp.instance.unregisterStyleListener(this)
+        super.onDestroy()
     }
 
     override fun onResume() {

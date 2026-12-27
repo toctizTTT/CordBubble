@@ -30,11 +30,15 @@ class CordBubbleApp : Application() {
     @Volatile
     var activeDiagnosticsProvider: (((String) -> Unit) -> Unit)? = null
 
+    @Volatile
+    var activeInspectorTrigger: (() -> Unit)? = null
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         AppPrefs.init(this)
         PinnedChannelStore.init(this)
+        com.cordbubble.app.core.theme.SafetyRollbackManager.recoverIfPendingOnStartup()
         createNotificationChannels()
     }
 
@@ -67,6 +71,12 @@ class CordBubbleApp : Application() {
         } else {
             callback("")
         }
+    }
+
+    fun triggerElementInspector(): Boolean {
+        val trigger = activeInspectorTrigger ?: return false
+        trigger()
+        return true
     }
 
     private fun createNotificationChannels() {

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">CordBubble</string>
+    <string name="app_name">FloatCord</string>
     <string name="app_tagline">Bong bóng trò chuyện Discord gọn nhẹ cho điện thoại</string>
-    <string name="tile_label">CordBubble</string>
+    <string name="tile_label">FloatCord</string>
 
     <!-- Swiss Section Headers -->
     <string name="section_bubble">BONG BÓNG</string>
@@ -17,7 +17,7 @@
     <string name="notif_channel_service_desc">Giữ bong bóng Discord luôn sẵn sàng trên màn hình.</string>
     <string name="notif_channel_messages">Tin nhắn Discord</string>
     <string name="notif_channel_messages_desc">Thông báo khi có tin nhắn mới trong bong bóng.</string>
-    <string name="notif_service_title">CordBubble đang bật</string>
+    <string name="notif_service_title">FloatCord đang bật</string>
     <string name="notif_service_text">Chạm để mở hoặc thu gọn khung trò chuyện</string>
     <string name="notif_action_toggle">Mở / Thu gọn</string>
     <string name="notif_action_stop">Tắt</string>
@@ -237,7 +237,7 @@
     <!-- Diagnostics -->
     <string name="info_device_format">Thiết bị: %1$s • Android %2$s • Trình hiển thị hệ thống %4$s</string>
     <string name="info_security_note">An toàn tài khoản: Không đọc mật khẩu hay mã đăng nhập, chỉ kết nối trực tiếp tới trang chính thức discord.com.</string>
-    <string name="version_format">CordBubble v%1$s</string>
+    <string name="version_format">FloatCord v%1$s</string>
 
     <!-- In-App Auto Update -->
     <string name="section_update">CẬP NHẬT ỨNG DỤNG</string>
@@ -269,8 +269,8 @@
     <string name="desc_patcher_enabled">Giúp tải gọn và tự tắt nếu Discord thay đổi cấu trúc mới.</string>
     <string name="label_telemetry_block">Chặn gửi dữ liệu đo lường nền</string>
     <string name="label_quick_scroll_plugin">Hiện nút cuộn nhanh xuống tin mới nhất</string>
-    <string name="btn_view_diagnostics">Xem thông tin chẩn đoán</string>
-    <string name="diag_dialog_title">Chẩn đoán lõi tối ưu</string>
+    <string name="btn_view_diagnostics">Kiểm tra tình trạng ứng dụng</string>
+    <string name="diag_dialog_title">Kiểm tra tình trạng ứng dụng</string>
     <string name="diag_not_running">Bong bóng chưa bật. Hãy bật bong bóng trước để xem trạng thái trực tiếp.</string>
     <string name="btn_manage_plugins">Quản lý tiện ích &amp; lõi tối ưu</string>
 
@@ -297,17 +297,17 @@
     <string name="plugins_cat_system">Hệ thống</string>
     <string name="plugins_safe_mode_title">Chế độ an toàn</string>
     <string name="plugins_safe_mode_desc">Tạm tắt toàn bộ tiện ích mở rộng nếu Discord đổi cấu trúc, vẫn giữ giao diện gọn.</string>
-    <string name="plugins_btn_quick_css">QuickCSS Live</string>
-    <string name="plugins_btn_sync_rules">Cập nhật quy tắc</string>
-    <string name="plugins_btn_diagnostics">Chẩn đoán</string>
+    <string name="plugins_btn_quick_css">CSS tùy chỉnh trực tiếp</string>
+    <string name="plugins_btn_sync_rules">Cập nhật bộ quy tắc tương thích</string>
+    <string name="plugins_btn_diagnostics">Kiểm tra tình trạng</string>
     <string name="plugins_status_on">Đang bật</string>
     <string name="plugins_status_off">Tắt</string>
     <string name="plugins_status_safe">An toàn</string>
     <string name="plugins_empty">Không tìm thấy tiện ích phù hợp.</string>
-    <string name="quick_css_title">QuickCSS Live</string>
+    <string name="quick_css_title">CSS tùy chỉnh trực tiếp</string>
     <string name="quick_css_hint">Nhập CSS tùy chỉnh cục bộ để áp dụng ngay lên khung chat…</string>
-    <string name="quick_css_saved">Đã lưu và áp dụng QuickCSS.</string>
-    <string name="quick_css_cleared">Đã xóa QuickCSS tùy chỉnh.</string>
+    <string name="quick_css_saved">Đã lưu và áp dụng CSS tùy chỉnh.</string>
+    <string name="quick_css_cleared">Đã xóa CSS tùy chỉnh.</string>
     <string name="btn_clear">Xóa</string>
     <string name="ota_sync_loading">Đang tải quy tắc mới…</string>
     <string name="msg_mark_read_done">Đã đánh dấu đã đọc kênh hiện tại.</string>
@@ -338,11 +338,88 @@
     <string name="msg_clip_paste_ok">Đã dán ảnh vào khung nhập.</string>
     <string name="msg_clip_paste_fail">Chưa dán được ảnh. Hãy chạm vào ô nhập rồi thử lại.</string>
     <string name="btn_configure">Cấu hình</string>
-    <string name="btn_backup_export">Sao lưu JSON</string>
-    <string name="btn_backup_import">Khôi phục JSON</string>
+    <string name="btn_backup_export">Xuất tệp cấu hình</string>
+    <string name="btn_backup_import">Nhập tệp cấu hình</string>
     <string name="msg_backup_saved">Đã sao lưu toàn bộ cấu hình và tiện ích.</string>
     <string name="msg_backup_restored">Đã khôi phục toàn bộ cấu hình thành công.</string>
     <string name="msg_backup_failed">Tệp sao lưu không hợp lệ hoặc không đọc được.</string>
     <string name="msg_wallpaper_saved">Đã cập nhật ảnh nền khung chat.</string>
     <string name="msg_wallpaper_cleared">Đã xóa ảnh nền khung chat.</string>
+
+    <!-- FloatCord Theme Engine, Archetypes, Wallpaper, Font & Code Studio -->
+    <string name="rail_tab_theme">Chủ đề</string>
+    <string name="rail_tab_style">Kiểu &amp; Bóng</string>
+    <string name="rail_tab_backdrop">Nền &amp; Chữ</string>
+    <string name="rail_tab_studio">Xưởng Code</string>
+    <string name="section_theme_packs">BỘ MÀU GIAO DIỆN</string>
+    <string name="section_archetypes">KIỂU HÌNH KHỐI</string>
+    <string name="section_custom_colors">TỰ PHỐI MÀU</string>
+    <string name="section_wallpaper">ẢNH NỀN &amp; HỌA TIẾT</string>
+    <string name="section_font">PHÔNG CHỮ</string>
+    <string name="section_code_studio">XƯỞNG CODE</string>
+    <string name="theme_filter_all">Tất cả</string>
+    <string name="theme_filter_oled">OLED</string>
+    <string name="theme_filter_soft_dark">Dịu mắt</string>
+    <string name="theme_filter_light">Sáng</string>
+    <string name="theme_filter_custom">Tự tạo</string>
+    <string name="theme_material_you_title">Tự lấy màu theo hình nền máy (Android 12+)</string>
+    <string name="theme_material_you_desc">Đồng bộ tự động theo bảng màu hệ thống sáng hoặc tối của thiết bị.</string>
+    <string name="theme_material_you_unavailable">Thiết bị chạy Android dưới 12 nên đang dùng gói Swiss Obsidian.</string>
+    <string name="label_custom_light_mode">Dùng nền sáng (tự chuyển biểu tượng thanh trạng thái tối)</string>
+    <string name="label_contrast_ok">Độ tương phản chữ: %1$.1f:1 (Dễ đọc)</string>
+    <string name="label_contrast_low">Độ tương phản chữ thấp: %1$.1f:1 (Khuyên ≥ 4.5:1)</string>
+    <string name="btn_apply_custom_theme">Áp dụng bảng màu tự chọn</string>
+    <string name="pattern_none">Trơn</string>
+    <string name="pattern_dot_grid">Chấm lưới</string>
+    <string name="pattern_fine_grid">Kẻ ô mảnh</string>
+    <string name="pattern_scanline">Sọc ngang nhẹ</string>
+    <string name="label_sync_wallpaper">Dùng chung ảnh nền cho cả App và Khung chat</string>
+    <string name="btn_pick_launcher_wall">Chọn ảnh nền App</string>
+    <string name="btn_pick_chat_wall">Chọn ảnh nền Chat</string>
+    <string name="btn_clear_wall">Xóa ảnh nền</string>
+    <string name="label_launcher_dim">Độ tối phủ nền App: %1$d%%</string>
+    <string name="label_launcher_blur">Độ mờ ảnh nền App: %1$d px</string>
+    <string name="label_chat_dim">Độ tối phủ nền Chat: %1$d%%</string>
+    <string name="label_chat_blur">Độ mờ ảnh nền Chat: %1$d px</string>
+    <string name="font_system">Hệ thống</string>
+    <string name="font_sans">Không chân</string>
+    <string name="font_serif">Có chân</string>
+    <string name="font_mono">Đơn cách</string>
+    <string name="font_custom">Phông chữ đã nhập</string>
+    <string name="btn_import_font">Nhập phông chữ (.ttf / .otf)</string>
+    <string name="btn_reset_font">Dùng phông mặc định</string>
+    <string name="msg_font_saved">Đã nhập và áp dụng phông chữ mới.</string>
+    <string name="msg_font_invalid">Tệp phông chữ không hợp lệ hoặc vượt quá 8 MB.</string>
+    <string name="msg_launcher_wall_saved">Đã lưu ảnh nền màn hình ứng dụng.</string>
+    <string name="label_msg_radius">Độ bo góc khung tin &amp; ô nhập: %1$d px</string>
+    <string name="studio_tab_json">Gói giao diện</string>
+    <string name="studio_tab_css">CSS trực tiếp</string>
+    <string name="studio_tab_script">Soi &amp; Mã mở rộng</string>
+    <string name="studio_json_hint">Dán hoặc chỉnh sửa mã .fctheme.json tại đây…</string>
+    <string name="studio_css_hint">Nhập CSS tùy chỉnh trực tiếp cho khung chat…</string>
+    <string name="studio_script_hint">Đoạn mã mở rộng nâng cao (chạy cục bộ an toàn, không đọc token)…</string>
+    <string name="btn_apply_rollback">Áp dụng (tự hoàn tác 10s)</string>
+    <string name="btn_copy_code">Sao chép mã</string>
+    <string name="btn_paste_code">Dán mã</string>
+    <string name="btn_export_theme">Xuất .fctheme.json</string>
+    <string name="btn_import_theme">Nhập .fctheme.json</string>
+    <string name="btn_inspect_element">Chạm lấy tên vùng giao diện</string>
+    <string name="btn_disable_all_custom_code">Tắt toàn bộ mã tùy chỉnh</string>
+    <string name="rollback_banner_text">Giữ thay đổi này? (Tự hoàn tác sau %1$ds)</string>
+    <string name="btn_keep_changes">Giữ lại</string>
+    <string name="btn_revert_now">Hoàn tác ngay</string>
+    <string name="msg_rollback_reverted">Đã tự hoàn tác về giao diện ổn định trước đó.</string>
+    <string name="msg_rollback_kept">Đã lưu giữ thay đổi mới.</string>
+    <string name="msg_code_disabled">Đã tắt toàn bộ CSS và mã tùy chỉnh.</string>
+    <string name="msg_inspector_armed">Hãy mở khung chat và chạm 1 lần vào vùng muốn lấy tên.</string>
+    <string name="msg_inspector_copied">Đã chép tên vùng giao diện: %1$s</string>
+    <string name="msg_theme_exported">Đã xuất tệp giao diện .fctheme.json.</string>
+    <string name="msg_theme_imported">Đã nhập gói giao diện. Kiểm tra và bấm Giữ lại trong 10 giây.</string>
+    <string name="msg_theme_invalid">Tệp giao diện không hợp lệ hoặc sai định dạng màu.</string>
+    <string name="preview_launcher_label">Ứng dụng</string>
+    <string name="preview_launcher_btn">Nút chính</string>
+    <string name="preview_launcher_chip">Thẻ mẫu</string>
+    <string name="preview_chat_other">Chào bạn, thử theme mới nhé!</string>
+    <string name="preview_chat_self">Đẹp và siêu mượt luôn.</string>
+    <string name="menu_inspect_element">Chạm lấy tên vùng giao diện</string>
 </resources>

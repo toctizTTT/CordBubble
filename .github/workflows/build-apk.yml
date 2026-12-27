@@ -1,4 +1,4 @@
-name: Build CordBubble APK
+name: Build FloatCord APK
 
 on:
   push:
@@ -50,7 +50,7 @@ jobs:
           VERSION_CODE=$((100 + RUN_NUM))
           VERSION_NAME="2.5.${RUN_NUM}"
           COMMIT_SHORT="$(echo "${GITHUB_SHA}" | cut -c1-7)"
-          APK_NAME="CordBubble-v${VERSION_NAME}.apk"
+          APK_NAME="FloatCord-v${VERSION_NAME}.apk"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
@@ -76,7 +76,7 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CordBubble-v${{ env.VERSION_NAME }}
+          name: FloatCord-v${{ env.VERSION_NAME }}
           path: app/build/outputs/apk/debug/${{ env.APK_NAME }}
           retention-days: 30
 
@@ -85,15 +85,15 @@ jobs:
         with:
           tag_name: v${{ env.VERSION_NAME }}
           target_commitish: ${{ github.sha }}
-          name: CordBubble v${{ env.VERSION_NAME }}
+          name: FloatCord v${{ env.VERSION_NAME }}
           body: |
-            ## CordBubble v${{ env.VERSION_NAME }}
+            ## FloatCord v${{ env.VERSION_NAME }}
 
             versionCode: ${{ env.VERSION_CODE }}
             versionName: ${{ env.VERSION_NAME }}
             commit: `${{ env.COMMIT_SHORT }}`
 
-            Bản cài đặt mới của **CordBubble** (Android 9 – Android 15), đã ký bằng khóa cố định để **cài đè giữ nguyên toàn bộ tài khoản Discord, kênh ghim và tùy chỉnh**.
+            Bản cài đặt mới của **FloatCord** (Android 9 – Android 15), đã ký bằng khóa cố định để **cài đè giữ nguyên toàn bộ tài khoản Discord, kênh ghim và tùy chỉnh**.
 
             - Tải trực tiếp: `${{ env.APK_NAME }}`
             - Hỗ trợ tự kiểm tra và tải bản cập nhật ngay trong ứng dụng.

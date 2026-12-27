@@ -164,6 +164,7 @@ class BubbleOverlayService : Service(),
         super.onCreate()
         // Always satisfy startForegroundService() contract BEFORE any early stopSelf()
         startForegroundSafely()
+        com.cordbubble.app.core.theme.SafetyRollbackManager.recoverIfPendingOnStartup()
 
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
@@ -184,6 +185,15 @@ class BubbleOverlayService : Service(),
                     engine.queryCoreDiagnostics(cb)
                 } else {
                     cb("")
+                }
+            }
+        }
+        CordBubbleApp.instance.activeInspectorTrigger = {
+            mainHandler.post {
+                if (!isDestroyed) {
+                    expandPanel()
+                    webEngine?.armElementInspector()
+                    Toast.makeText(themedContext, R.string.msg_inspector_armed, Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -693,14 +703,20 @@ class BubbleOverlayService : Service(),
             applyStyleHotReload()
         }
         btnLandThemeDefault?.setOnClickListener {
+            val st = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+            com.cordbubble.app.core.theme.FloatCordThemeState.saveCurrent(st.copy(themePackId = "discord_charcoal"))
             AppPrefs.discordUiConfig = AppPrefs.discordUiConfig.copy(innerTheme = DiscordInnerTheme.DEFAULT)
             applyStyleHotReload()
         }
         btnLandThemeAmoled?.setOnClickListener {
+            val st = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+            com.cordbubble.app.core.theme.FloatCordThemeState.saveCurrent(st.copy(themePackId = "amoled_pure"))
             AppPrefs.discordUiConfig = AppPrefs.discordUiConfig.copy(innerTheme = DiscordInnerTheme.AMOLED_BLACK)
             applyStyleHotReload()
         }
         btnLandThemeMidnight?.setOnClickListener {
+            val st = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+            com.cordbubble.app.core.theme.FloatCordThemeState.saveCurrent(st.copy(themePackId = "tokyo_night"))
             AppPrefs.discordUiConfig = AppPrefs.discordUiConfig.copy(innerTheme = DiscordInnerTheme.MIDNIGHT)
             applyStyleHotReload()
         }
@@ -743,10 +759,12 @@ class BubbleOverlayService : Service(),
 
     private fun refreshLandscapeQuickSettingChips() {
         val ui = AppPrefs.discordUiConfig
-        val activeBg = ColorStateList.valueOf(ContextCompat.getColor(themedContext, R.color.brand_primary))
-        val idleBg = ColorStateList.valueOf(0xFF1C1C1E.toInt())
-        val activeText = ContextCompat.getColor(themedContext, R.color.text_on_brand)
-        val idleText = ContextCompat.getColor(themedContext, R.color.overlay_text)
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tokens = state.resolveTokens(this)
+        val activeBg = ColorStateList.valueOf(tokens.accent)
+        val idleBg = ColorStateList.valueOf(tokens.surfaceElevated)
+        val activeText = tokens.accentInk
+        val idleText = tokens.textPrimary
 
         fun styleQuickChip(view: TextView?, active: Boolean) {
             view ?: return
@@ -756,9 +774,9 @@ class BubbleOverlayService : Service(),
 
         styleQuickChip(btnLandHideHeader, ui.hideDiscordHeader)
         styleQuickChip(btnLandSafeMode, AppPrefs.isSafeModeEnabled)
-        styleQuickChip(btnLandThemeDefault, ui.innerTheme == DiscordInnerTheme.DEFAULT)
-        styleQuickChip(btnLandThemeAmoled, ui.innerTheme == DiscordInnerTheme.AMOLED_BLACK)
-        styleQuickChip(btnLandThemeMidnight, ui.innerTheme == DiscordInnerTheme.MIDNIGHT)
+        styleQuickChip(btnLandThemeDefault, state.themePackId == "discord_charcoal")
+        styleQuickChip(btnLandThemeAmoled, state.themePackId == "amoled_pure")
+        styleQuickChip(btnLandThemeMidnight, state.themePackId == "tokyo_night")
     }
 
     private fun updateLandscapeColumnOrder() {
@@ -895,17 +913,23 @@ class BubbleOverlayService : Service(),
         activePreviewPath = path
         activePreviewNotifId = notifId
 
-        // Swiss Minimal flat card: #141414 (#0A0A0A in AMOLED), 8dp crisp corner, 1dp #262626 border, 0dp elevation
-        val isAmoled = AppPrefs.discordUiConfig.innerTheme == DiscordInnerTheme.AMOLED_BLACK
+        // Theme-aware preview card matching current Theme Pack & UiArchetype
+        val tState = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tTokens = tState.resolveTokens(this)
+        val tArch = tState.archetype
         card.elevation = 0f
         card.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (isAmoled) "#0A0A0A" else "#141414"))
-            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 8).toFloat()
-            setStroke(
-                OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 1),
-                Color.parseColor("#262626")
-            )
+            setColor(tTokens.surface)
+            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, tArch.cardRadiusDp).toFloat()
+            if (tArch.showBorders) {
+                setStroke(
+                    OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, maxOf(1, tArch.borderWidthDp)),
+                    tTokens.border
+                )
+            }
         }
+        senderView.setTextColor(tTokens.textPrimary)
+        bodyView.setTextColor(tTokens.textSecondary)
 
         val maxCardWidth = minOf(
             (bounds.usableWidth * 0.68f).toInt(),
@@ -1071,6 +1095,7 @@ class BubbleOverlayService : Service(),
         val quickSwitchId = 9003
         val privacyId = 9004
         val readOnlyId = 9005
+        val inspectId = 9009
         val exportTxtId = 9006
         val exportMdId = 9007
         val pluginsId = 9008
@@ -1081,6 +1106,7 @@ class BubbleOverlayService : Service(),
         popup.menu.add(Menu.NONE, privacyId, 891, if (blurOn) getString(R.string.menu_privacy_blur_off) else getString(R.string.menu_privacy_blur_on))
         val lockOn = AppPrefs.getEnabledPluginsMap()["ReadOnlyLock"] == true && AppPrefs.getPluginSettingsObject().optBoolean("readOnlyLockActive", true)
         popup.menu.add(Menu.NONE, readOnlyId, 892, if (lockOn) getString(R.string.menu_readonly_off) else getString(R.string.menu_readonly_on))
+        popup.menu.add(Menu.NONE, inspectId, 892, getString(R.string.menu_inspect_element))
         popup.menu.add(Menu.NONE, exportTxtId, 893, getString(R.string.menu_export_txt))
         popup.menu.add(Menu.NONE, exportMdId, 894, getString(R.string.menu_export_md))
         popup.menu.add(Menu.NONE, pluginsId, 895, getString(R.string.btn_manage_plugins))
@@ -1099,6 +1125,11 @@ class BubbleOverlayService : Service(),
                 }
                 item.itemId == readOnlyId -> {
                     toggleReadOnlyLock()
+                    true
+                }
+                item.itemId == inspectId -> {
+                    webEngine?.armElementInspector()
+                    Toast.makeText(themedContext, R.string.msg_inspector_armed, Toast.LENGTH_SHORT).show()
                     true
                 }
                 item.itemId == exportTxtId -> {
@@ -1311,19 +1342,29 @@ class BubbleOverlayService : Service(),
     }
 
     private fun applyPanelOpaqueBackground() {
-        val opaqueColor = AppPrefs.discordUiConfig.opaqueBackgroundColor()
-        val radiusPx = resources.getDimension(R.dimen.panel_radius)
-        val strokePx = OemCompatibilityHelper.dpToPx(this, 1)
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tokens = state.resolveTokens(this)
+        val arch = state.archetype
+        val radiusPx = OemCompatibilityHelper.dpToPx(this, arch.cardRadiusDp).toFloat()
+        val strokePx = if (arch.showBorders) OemCompatibilityHelper.dpToPx(this, maxOf(1, arch.borderWidthDp)) else 0
         panelCard?.elevation = 0f
         panelCard?.alpha = 1f
         panelCard?.background = GradientDrawable().apply {
-            setColor(opaqueColor)
+            setColor(tokens.canvas)
             cornerRadius = radiusPx
-            setStroke(strokePx, 0xFF262626.toInt())
+            if (strokePx > 0) setStroke(strokePx, tokens.border)
         }
-        webViewHostWrap?.setBackgroundColor(opaqueColor)
-        webViewContainer?.setBackgroundColor(opaqueColor)
-        webEngine?.webView?.setBackgroundColor(opaqueColor)
+        panelHeader?.setBackgroundColor(tokens.surface)
+        tvPanelTitle?.setTextColor(tokens.textPrimary)
+        landscapeSideColumn?.setBackgroundColor(tokens.surface)
+        landscapeDrawerPane?.setBackgroundColor(tokens.surface)
+        tvLandDrawerHeader?.setTextColor(tokens.textMuted)
+        landscapeRail?.applyTheme(tokens, arch)
+        dismissTarget?.applyTheme(tokens)
+        channelTabScroll?.setBackgroundColor(tokens.surface)
+        webViewHostWrap?.setBackgroundColor(tokens.canvas)
+        webViewContainer?.setBackgroundColor(tokens.canvas)
+        webEngine?.webView?.setBackgroundColor(tokens.canvas)
     }
 
     private fun applyPanelScrimDim(style: BubbleStyleConfig) {
@@ -1597,11 +1638,13 @@ class BubbleOverlayService : Service(),
         val container = channelTabContainer ?: return
         val mode = AppPrefs.tabBarMode
 
-        val accent = ContextCompat.getColor(themedContext, R.color.brand_primary)
-        val activeText = ContextCompat.getColor(themedContext, R.color.text_on_brand)
-        val idleText = ContextCompat.getColor(themedContext, R.color.overlay_text)
-        val idleMuted = ContextCompat.getColor(themedContext, R.color.overlay_text_muted)
-        val idleTint = 0xFF1C1C1E.toInt()
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tokens = state.resolveTokens(this)
+        val accent = tokens.accent
+        val activeText = tokens.accentInk
+        val idleText = tokens.textPrimary
+        val idleMuted = tokens.textSecondary
+        val idleTint = tokens.surfaceElevated
         val pinnedList = PinnedChannelStore.getAll()
         val pinnedPaths = pinnedList.map { it.path }.toSet()
 
@@ -1699,10 +1742,12 @@ class BubbleOverlayService : Service(),
     ) {
         val landContainer = landscapeChannelContainer ?: return
         landContainer.removeAllViews()
-        val activeText = ContextCompat.getColor(themedContext, R.color.text_on_brand)
-        val idleText = ContextCompat.getColor(themedContext, R.color.overlay_text)
-        val idleMuted = ContextCompat.getColor(themedContext, R.color.overlay_text_muted)
-        val idleTint = 0xFF1C1C1E.toInt()
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tokens = state.resolveTokens(this)
+        val activeText = tokens.accentInk
+        val idleText = tokens.textPrimary
+        val idleMuted = tokens.textSecondary
+        val idleTint = tokens.surfaceElevated
 
         for (ch in pinnedList) {
             val row = inflater.inflate(R.layout.item_landscape_channel, landContainer, false)
@@ -1854,8 +1899,13 @@ class BubbleOverlayService : Service(),
     }
 
     override fun onSafeModeAutoTriggered(reason: String) {
-        Toast.makeText(themedContext, R.string.msg_safe_mode_auto, Toast.LENGTH_LONG).show()
+        val msg = if (reason == "rollback_reverted") R.string.msg_rollback_reverted else R.string.msg_safe_mode_auto
+        Toast.makeText(themedContext, msg, Toast.LENGTH_LONG).show()
         applyStyleHotReload()
+    }
+
+    override fun onElementSelectorPicked(selector: String) {
+        Toast.makeText(themedContext, getString(R.string.msg_inspector_copied, selector), Toast.LENGTH_LONG).show()
     }
 
     override fun onSessionExpiredHint(show: Boolean) {
@@ -1897,6 +1947,7 @@ class BubbleOverlayService : Service(),
             CordBubbleApp.instance.activeFilePickerListener = null
         }
         CordBubbleApp.instance.activeDiagnosticsProvider = null
+        CordBubbleApp.instance.activeInspectorTrigger = null
         if (isAwaitingFilePicker) {
             FilePickerProxyActivity.cancelPendingCallback()
             isAwaitingFilePicker = false

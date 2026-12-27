@@ -44,6 +44,7 @@ class DiscordWebEngine(
         fun onSessionExpiredHint(show: Boolean) {}
         fun onHapticRequested(kind: String) {}
         fun onSafeModeAutoTriggered(reason: String) {}
+        fun onElementSelectorPicked(selector: String) {}
     }
 
     data class CurrentChannelInfo(
@@ -73,6 +74,8 @@ class DiscordWebEngine(
     private var isHibernated: Boolean = false
     private var isOnLoginRoute: Boolean = false
     private var isPageCurrentlyLoading: Boolean = false
+    private var hasDocumentStartScript: Boolean = false
+    private var lastAppliedUserScript: String = ""
     private val hibernateRunnable = Runnable { performHibernatePause() }
     private val sessionExpiredHintRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -95,7 +98,7 @@ class DiscordWebEngine(
         wv.overScrollMode = View.OVER_SCROLL_NEVER
         wv.isVerticalScrollBarEnabled = false
         wv.isHorizontalScrollBarEnabled = false
-        wv.setBackgroundColor(AppPrefs.discordUiConfig.opaqueBackgroundColor())
+        wv.setBackgroundColor(effectiveThemeTokens().canvas)
         // Keep Chromium renderer alive at IMPORTANT priority even when overlay is hidden (prevents LMK reload!)
         wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
 
@@ -109,6 +112,11 @@ class DiscordWebEngine(
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val uri = request?.url ?: return null
+                // Same-origin local asset server (bypasses CSP img-src/font-src cleanly, 0 Base64 IPC!)
+                val path = uri.path.orEmpty()
+                if (path.startsWith("/__fc_local__/")) {
+                    return serveLocalAsset(path)
+                }
                 if (!AppPrefs.isSafeModeEnabled && AppPrefs.getEnabledPluginsMap()["NoClientTelemetry"] != false) {
                     if (isBlockedTelemetryRequest(uri)) {
                         nativeTelemetryBlockedCount.incrementAndGet()
@@ -147,7 +155,7 @@ class DiscordWebEngine(
                 super.onPageStarted(view, url, favicon)
                 isPageCurrentlyLoading = true
                 listener.onPageLoading(true)
-                if (url != null && isDiscordOrigin(url)) {
+                if (!hasDocumentStartScript && url != null && isDiscordOrigin(url)) {
                     injectBridgeFallback(view)
                 }
             }
@@ -157,11 +165,14 @@ class DiscordWebEngine(
                 isPageCurrentlyLoading = false
                 listener.onPageLoading(false)
                 if (url != null && isDiscordOrigin(url)) {
-                    injectBridgeFallback(view)
+                    if (!hasDocumentStartScript) {
+                        injectBridgeFallback(view)
+                    }
                     applyCoreBootConfigNow()
                     applyCompactCssNow()
                     applyDynamicUiCssNow()
                     applyHiddenStateToPage(isHidden)
+                    executeUserScriptIfAllowed(force = true)
                     view.evaluateJavascript("window.__cordBubbleProbeState && window.__cordBubbleProbeState();", null)
                 }
             }
@@ -221,14 +232,70 @@ class DiscordWebEngine(
                 // Hydrate boot config & Mini Webpack/Rspack Patcher BEFORE Discord JS executes
                 val combined = buildDocumentStartScript()
                 WebViewCompat.addDocumentStartJavaScript(wv, combined, ALLOWED_ORIGINS)
+                hasDocumentStartScript = true
             } catch (_: Exception) {
-                // Fallback injects in onPageStarted/onPageFinished
+                hasDocumentStartScript = false
             }
         }
     }
 
+    private fun serveLocalAsset(path: String): WebResourceResponse {
+        val filesDir = themedContext.filesDir
+        val fileAndMime: Pair<java.io.File?, String> = when (path) {
+            "/__fc_local__/chat_wallpaper.jpg" ->
+                com.cordbubble.app.core.theme.WallpaperEngine.getChatWallpaperFile(filesDir) to "image/jpeg"
+            "/__fc_local__/custom_font.ttf" ->
+                com.cordbubble.app.core.theme.FontEngine.getCustomFontFile(filesDir)
+                    ?.takeIf { it.name.endsWith(".ttf", ignoreCase = true) } to "font/ttf"
+            "/__fc_local__/custom_font.otf" ->
+                com.cordbubble.app.core.theme.FontEngine.getCustomFontFile(filesDir)
+                    ?.takeIf { it.name.endsWith(".otf", ignoreCase = true) } to "font/otf"
+            else -> null to "text/plain"
+        }
+        val file = fileAndMime.first
+        if (file == null || !file.exists() || !file.isFile) {
+            return WebResourceResponse(
+                "text/plain",
+                "UTF-8",
+                404,
+                "Not Found",
+                emptyMap(),
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
+        return try {
+            val headers = mapOf(
+                "Cache-Control" to "public, max-age=31536000, immutable",
+                "Access-Control-Allow-Origin" to "https://discord.com"
+            )
+            WebResourceResponse(
+                fileAndMime.second,
+                null,
+                200,
+                "OK",
+                headers,
+                java.io.FileInputStream(file)
+            )
+        } catch (_: Exception) {
+            WebResourceResponse(
+                "text/plain",
+                "UTF-8",
+                404,
+                "Not Found",
+                emptyMap(),
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
+    }
+
+    private fun effectiveThemeTokens(): com.cordbubble.app.core.theme.ThemeTokens {
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        return state.resolveTokens(themedContext)
+    }
+
     private fun effectiveAccentColor(): Int {
-        val base = AppPrefs.styleConfig.borderColorStart
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val base = state.resolveTokens(themedContext).accent
         return if (AppPrefs.getEnabledPluginsMap()["DynamicSystemTheme"] == true) {
             com.cordbubble.app.core.patcher.CoreBridgeHelper.resolveDynamicAccentColor(themedContext, base)
         } else {
@@ -240,13 +307,17 @@ class DiscordWebEngine(
         val bounds = com.cordbubble.app.compat.OemCompatibilityHelper.getSafeScreenBounds(themedContext)
         val isLand = bounds.totalWidth > bounds.totalHeight
         val rulesJson = com.cordbubble.app.core.patcher.PatchRulesRepository.getActiveRulesJson(themedContext)
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tokens = state.resolveTokens(themedContext)
         val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
             safeMode = AppPrefs.isSafeModeEnabled,
             accentColorInt = effectiveAccentColor(),
             isLandscape = isLand,
-            otaRulesJson = rulesJson
+            otaRulesJson = rulesJson,
+            themeTokens = tokens,
+            themeState = state
         )
-        return "window.__CORDBUBBLE_BOOT_CONFIG__ = $bootJson;"
+        return "window.__FLOATCORD_BOOT_CONFIG__ = $bootJson; window.__CORDBUBBLE_BOOT_CONFIG__ = window.__FLOATCORD_BOOT_CONFIG__;"
     }
 
     private fun buildDocumentStartScript(): String {
@@ -369,6 +440,14 @@ class DiscordWebEngine(
                             }
                         }
                     }
+                    "inspector_picked" -> {
+                        val selector = obj.optString("selector", "")
+                        if (selector.isNotBlank()) {
+                            val cm = themedContext.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("FloatCord Selector", selector))
+                            listener.onElementSelectorPicked(selector)
+                        }
+                    }
                     "bridge_ready" -> {
                         applyCoreBootConfigNow()
                         applyCompactCssNow()
@@ -383,6 +462,11 @@ class DiscordWebEngine(
                             lastCoreDiagJson = diagObj.toString()
                         }
                         if (reason == "auto_error_threshold" || reason == "watchdog_unmounted") {
+                            if (com.cordbubble.app.core.theme.SafetyRollbackManager.hasPendingRollback()) {
+                                com.cordbubble.app.core.theme.SafetyRollbackManager.revertNow()
+                                listener.onSafeModeAutoTriggered("rollback_reverted")
+                                return@post
+                            }
                             val strikes = AppPrefs.coreBootCrashCount + 1
                             AppPrefs.coreBootCrashCount = strikes
                             if (strikes >= 2 || reason == "auto_error_threshold") {
@@ -403,6 +487,9 @@ class DiscordWebEngine(
 
     private fun handleRenderProcessGone(deadView: WebView) {
         mainHandler.post {
+            if (com.cordbubble.app.core.theme.SafetyRollbackManager.hasPendingRollback()) {
+                com.cordbubble.app.core.theme.SafetyRollbackManager.revertNow()
+            }
             WebViewSessionHelper.flushSessionNow()
             val parent = deadView.parent as? ViewGroup
             val index = parent?.indexOfChild(deadView) ?: -1
@@ -520,14 +607,50 @@ class DiscordWebEngine(
         val bounds = com.cordbubble.app.compat.OemCompatibilityHelper.getSafeScreenBounds(themedContext)
         val isLand = bounds.totalWidth > bounds.totalHeight
         val rulesJson = com.cordbubble.app.core.patcher.PatchRulesRepository.getActiveRulesJson(themedContext)
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tokens = state.resolveTokens(themedContext)
         val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
             safeMode = AppPrefs.isSafeModeEnabled,
             accentColorInt = effectiveAccentColor(),
             isLandscape = isLand,
-            otaRulesJson = rulesJson
+            otaRulesJson = rulesJson,
+            themeTokens = tokens,
+            themeState = state
         )
         webView.evaluateJavascript(
             "window.__cordBubbleApplyBootConfig && window.__cordBubbleApplyBootConfig($bootJson);",
+            null
+        )
+        executeUserScriptIfAllowed(force = false)
+    }
+
+    fun executeUserScriptIfAllowed(force: Boolean) {
+        if (isHibernated || AppPrefs.isSafeModeEnabled) return
+        val script = AppPrefs.userScriptText.trim()
+        if (script.isEmpty()) {
+            lastAppliedUserScript = ""
+            return
+        }
+        if (!force && script == lastAppliedUserScript) return
+        lastAppliedUserScript = script
+        val wrapped = """
+            try {
+                (function(FloatCord){
+                    $script
+                })(window.__FloatCordCore || window.__CordBubbleCore);
+            } catch (_fcUserErr) {
+                if (window.__FloatCordCore && window.__FloatCordCore.reportUserScriptError) {
+                    window.__FloatCordCore.reportUserScriptError(String(_fcUserErr));
+                }
+            }
+        """.trimIndent()
+        webView.evaluateJavascript(wrapped, null)
+    }
+
+    fun armElementInspector() {
+        if (isHibernated) return
+        webView.evaluateJavascript(
+            "window.__FloatCordCore && window.__FloatCordCore.startInspector && window.__FloatCordCore.startInspector();",
             null
         )
     }
@@ -647,10 +770,16 @@ class DiscordWebEngine(
     }
 
     fun applyDynamicUiCssNow() {
-        webView.setBackgroundColor(AppPrefs.discordUiConfig.opaqueBackgroundColor())
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tokens = state.resolveTokens(themedContext)
+        webView.setBackgroundColor(tokens.canvas)
         val enabled = AppPrefs.effectiveDynamicUiEnabled()
         val css = if (enabled) {
-            AppPrefs.discordUiConfig.buildDynamicCss(AppPrefs.styleConfig.borderColorStart)
+            AppPrefs.discordUiConfig.buildDynamicCss(
+                accentColorInt = tokens.accent,
+                themeTokens = tokens,
+                themeState = state
+            )
         } else {
             ""
         }

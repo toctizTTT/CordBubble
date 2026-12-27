@@ -18,8 +18,8 @@ class DismissTargetView @JvmOverloads constructor(
 
     private var isHot: Boolean = false
     private val closeIcon: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_close)?.mutate()
-    private val idleCircleColor: Int = ContextCompat.getColor(context, R.color.dismiss_circle_idle)
-    private val hotCircleColor: Int = ContextCompat.getColor(context, R.color.dismiss_circle_hot)
+    private var idleCircleColor: Int = ContextCompat.getColor(context, R.color.dismiss_circle_idle)
+    private var hotCircleColor: Int = ContextCompat.getColor(context, R.color.dismiss_circle_hot)
 
     private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -28,6 +28,14 @@ class DismissTargetView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 2f * resources.displayMetrics.density
         color = Color.argb(190, 255, 255, 255)
+    }
+
+    fun applyTheme(tokens: com.cordbubble.app.core.theme.ThemeTokens) {
+        idleCircleColor = Color.argb(230, Color.red(tokens.surface), Color.green(tokens.surface), Color.blue(tokens.surface))
+        hotCircleColor = Color.argb(242, Color.red(tokens.danger), Color.green(tokens.danger), Color.blue(tokens.danger))
+        strokePaint.color = tokens.border
+        closeIcon?.setTint(tokens.textPrimary)
+        invalidate()
     }
 
     fun setHot(hot: Boolean) {

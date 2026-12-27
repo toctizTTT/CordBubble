@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rollbackBannerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/bg_surface"
+    android:elevation="0dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="8dp"
+    android:tag="fc_card"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/tvRollbackCountdown"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:fontFeatureSettings="tnum"
+        android:paddingEnd="8dp"
+        android:text="@string/rollback_banner_text"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnRollbackKeep"
+        style="@style/CordBubble.Button.Primary"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:minHeight="36dp"
+        android:minWidth="0dp"
+        android:paddingHorizontal="12dp"
+        android:text="@string/btn_keep_changes"
+        android:textSize="11.5sp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnRollbackRevert"
+        style="@style/CordBubble.Button.Danger"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:layout_marginStart="6dp"
+        android:minHeight="36dp"
+        android:minWidth="0dp"
+        android:paddingHorizontal="10dp"
+        android:tag="fc_btn_danger"
+        android:text="@string/btn_revert_now"
+        android:textSize="11.5sp" />
+</LinearLayout>

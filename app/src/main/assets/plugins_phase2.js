@@ -1128,26 +1128,22 @@
         }
     });
 
-    // 23. CustomChatWallpaper
+    // 23. CustomChatWallpaper (same-origin URL, lives strictly inside fc-layer-4-plugins!)
     function applyWallpaperStyle() {
         var s = getSettings();
-        var dataUri = s.wallpaperDataUri || "";
-        var dim = Math.max(0, Math.min(90, Number(s.wallpaperDimPercent || 55))) / 100;
+        var wallUrl = s.chatWallpaperUrl || "";
+        var dim = Math.max(0, Math.min(85, Number(s.wallpaperDimPercent || 60))) / 100;
         var blur = Math.max(0, Math.min(16, Number(s.wallpaperBlurPx || 2)));
-        var existing = document.getElementById("cb-wallpaper-style");
-        if (!dataUri || getCfg().safeMode || !(getCfg().enabledPlugins || {}).CustomChatWallpaper) {
-            if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+        var setExtra = core.styles && core.styles.setPluginExtraCss;
+        if (!setExtra) return;
+        if (!wallUrl || getCfg().safeMode || !(getCfg().enabledPlugins || {}).CustomChatWallpaper) {
+            setExtra("wallpaper", "");
             return;
         }
         var css =
-            '[class*="messagesWrapper_"]::before{content:"";position:fixed;inset:0;z-index:0;background-image:url("' + dataUri + '");background-size:cover;background-position:center;filter:blur(' + blur + 'px);opacity:' + (1 - dim).toFixed(2) + ';pointer-events:none;}' +
+            '[class*="messagesWrapper_"]::before{content:"";position:fixed;inset:0;z-index:0;background-image:url("' + wallUrl + '");background-size:cover;background-position:center;filter:blur(' + blur + 'px);opacity:' + (1 - dim).toFixed(2) + ';pointer-events:none;}' +
             '[class*="messagesWrapper_"] [class*="scroller_"]{position:relative;z-index:1;background:transparent !important;}';
-        if (!existing) {
-            existing = document.createElement("style");
-            existing.id = "cb-wallpaper-style";
-            (document.head || document.documentElement).appendChild(existing);
-        }
-        existing.textContent = css;
+        setExtra("wallpaper", css);
     }
     core.registerPlugin({
         id: "CustomChatWallpaper",
@@ -1158,25 +1154,20 @@
         onMount: applyWallpaperStyle,
         onConfigChange: applyWallpaperStyle,
         onUnmount: function () {
-            var el = document.getElementById("cb-wallpaper-style");
-            if (el && el.parentNode) el.parentNode.removeChild(el);
+            if (core.styles && core.styles.setPluginExtraCss) core.styles.setPluginExtraCss("wallpaper", "");
         }
     });
 
-    // 24. DynamicSystemTheme
+    // 24. DynamicSystemTheme (strictly inside fc-layer-4-plugins!)
     function applyDynamicAccent() {
         var hex = getSettings().dynamicAccentHex || "";
-        var el = document.getElementById("cb-dyn-theme-style");
+        var setExtra = core.styles && core.styles.setPluginExtraCss;
+        if (!setExtra) return;
         if (!hex || getCfg().safeMode || !(getCfg().enabledPlugins || {}).DynamicSystemTheme) {
-            if (el && el.parentNode) el.parentNode.removeChild(el);
+            setExtra("dyn-theme", "");
             return;
         }
-        if (!el) {
-            el = document.createElement("style");
-            el.id = "cb-dyn-theme-style";
-            (document.head || document.documentElement).appendChild(el);
-        }
-        el.textContent = ":root{--cb-accent:" + hex + " !important;}[class*=\"channelTextArea_\"]:focus-within{outline:1.5px solid " + hex + " !important;}";
+        setExtra("dyn-theme", ":root{--fc-accent:" + hex + " !important;--cb-accent:" + hex + " !important;}[class*=\"channelTextArea_\"]:focus-within{outline:1.5px solid " + hex + " !important;}");
     }
     core.registerPlugin({
         id: "DynamicSystemTheme",
@@ -1187,30 +1178,31 @@
         onMount: applyDynamicAccent,
         onConfigChange: applyDynamicAccent,
         onUnmount: function () {
-            var el = document.getElementById("cb-dyn-theme-style");
-            if (el && el.parentNode) el.parentNode.removeChild(el);
+            if (core.styles && core.styles.setPluginExtraCss) core.styles.setPluginExtraCss("dyn-theme", "");
         }
     });
 
-    // 25. TypographyControl
+    // 25. TypographyControl (strictly inside fc-layer-4-plugins!)
     function applyTypography() {
         var s = getSettings();
-        var famKey = String(s.fontFamily || "system");
-        var stack = famKey === "serif" ? "Georgia,serif" : (famKey === "mono" ? "ui-monospace,monospace" : (famKey === "sans" ? "Inter,Roboto,sans-serif" : "inherit"));
+        var t = getCfg().tokens || {};
+        var famKey = String(s.fontFamily || t.fontFamily || "system");
+        var stack = (famKey === "custom" && s.customFontUrl) ? '"FloatCordCustom",sans-serif'
+            : (famKey === "serif" ? "Georgia,serif"
+            : (famKey === "mono" ? "ui-monospace,monospace"
+            : (famKey === "sans" ? "Inter,Roboto,sans-serif" : "inherit")));
         var rad = Math.max(0, Math.min(20, Number(s.messageRadiusPx || 8)));
-        var el = document.getElementById("cb-typo-style");
+        var setExtra = core.styles && core.styles.setPluginExtraCss;
+        if (!setExtra) return;
         if (getCfg().safeMode || !(getCfg().enabledPlugins || {}).TypographyControl) {
-            if (el && el.parentNode) el.parentNode.removeChild(el);
+            setExtra("typography", "");
             return;
         }
-        if (!el) {
-            el = document.createElement("style");
-            el.id = "cb-typo-style";
-            (document.head || document.documentElement).appendChild(el);
-        }
-        el.textContent =
-            '[class*="messageContent_"],[class*="markup_"]{font-family:' + stack + ' !important;}' +
-            '[class*="channelTextArea_"],[class*="scrollableContainer_"],[class*="embedFull_"],[class*="imageWrapper_"]{border-radius:' + rad + 'px !important;}';
+        setExtra(
+            "typography",
+            '[class*="messageContent_"],[class*="markup_"],[class*="slateTextArea_"]{font-family:' + stack + ' !important;}' +
+            '[class*="channelTextArea_"],[class*="scrollableContainer_"],[class*="embedFull_"],[class*="imageWrapper_"]{border-radius:' + rad + 'px !important;}'
+        );
     }
     core.registerPlugin({
         id: "TypographyControl",
@@ -1221,8 +1213,7 @@
         onMount: applyTypography,
         onConfigChange: applyTypography,
         onUnmount: function () {
-            var el = document.getElementById("cb-typo-style");
-            if (el && el.parentNode) el.parentNode.removeChild(el);
+            if (core.styles && core.styles.setPluginExtraCss) core.styles.setPluginExtraCss("typography", "");
         }
     });
 

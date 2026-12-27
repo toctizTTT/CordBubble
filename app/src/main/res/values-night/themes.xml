@@ -14,7 +14,6 @@
         <item name="android:colorBackground">@color/bg_screen</item>
         <item name="android:statusBarColor">@color/bg_screen</item>
         <item name="android:navigationBarColor">@color/bg_screen</item>
-        <item name="android:windowLightStatusBar">false</item>
     </style>
 
     <style name="Theme.CordBubble.TransparentProxy" parent="Theme.AppCompat.DayNight.NoActionBar">

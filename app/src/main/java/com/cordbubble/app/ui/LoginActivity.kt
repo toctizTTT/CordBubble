@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
 import com.cordbubble.app.compat.InsetUtils
 import com.cordbubble.app.config.AppPrefs
@@ -15,7 +16,7 @@ import com.cordbubble.app.service.BubbleOverlayService
 import com.cordbubble.app.web.DiscordWebEngine
 import com.cordbubble.app.web.WebViewSessionHelper
 
-class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
+class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener, CordBubbleApp.StyleChangeListener {
 
     private lateinit var binding: ActivityLoginBinding
     private var webEngine: DiscordWebEngine? = null
@@ -49,6 +50,8 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
         )
 
         binding.btnBack.setOnClickListener { finish() }
+        com.cordbubble.app.CordBubbleApp.instance.registerStyleListener(this)
+        com.cordbubble.app.core.theme.LauncherThemeApplier.apply(this, binding.root)
         binding.btnReloadLogin.setOnClickListener {
             webEngine?.reload()
         }
@@ -175,7 +178,16 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
         super.onPause()
     }
 
+    override fun onStyleChanged() {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                com.cordbubble.app.core.theme.LauncherThemeApplier.apply(this, binding.root)
+            }
+        }
+    }
+
     override fun onDestroy() {
+        com.cordbubble.app.CordBubbleApp.instance.unregisterStyleListener(this)
         WebViewSessionHelper.flushSessionNow()
         mainHandler.removeCallbacksAndMessages(null)
         webEngine?.destroy()

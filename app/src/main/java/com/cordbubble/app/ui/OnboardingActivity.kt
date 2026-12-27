@@ -15,6 +15,7 @@ import com.cordbubble.app.R
 import com.cordbubble.app.compat.InsetUtils
 import com.cordbubble.app.compat.OemCompatibilityHelper
 import com.cordbubble.app.config.AppPrefs
+import com.cordbubble.app.core.theme.LauncherThemeApplier
 import com.cordbubble.app.core.update.AppUpdateManager
 import com.cordbubble.app.databinding.ActivityOnboardingBinding
 import com.cordbubble.app.databinding.ItemPermissionCheckBinding
@@ -23,7 +24,7 @@ import com.cordbubble.app.service.BubbleOverlayService
 import com.cordbubble.app.web.DiscordWebEngine
 import java.io.File
 
-class OnboardingActivity : AppCompatActivity() {
+class OnboardingActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener {
 
     private lateinit var binding: ActivityOnboardingBinding
     private var availableUpdate: AppUpdateManager.UpdateInfo? = null
@@ -47,6 +48,8 @@ class OnboardingActivity : AppCompatActivity() {
         )
 
         setupRail()
+        CordBubbleApp.instance.registerStyleListener(this)
+        LauncherThemeApplier.apply(this, binding.root)
 
         val oem = OemCompatibilityHelper.detectOem()
         binding.tvSubtitle.text = getString(R.string.onboarding_subtitle, oem.displayName)
@@ -83,8 +86,17 @@ class OnboardingActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStyleChanged() {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                LauncherThemeApplier.apply(this, binding.root)
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        LauncherThemeApplier.apply(this, binding.root)
         binding.onboardingRail.setSelected("home")
         refreshUiState()
         val cached = AppUpdateManager.getCachedUpdate()
@@ -325,6 +337,7 @@ class OnboardingActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        CordBubbleApp.instance.unregisterStyleListener(this)
         binding.ivHeroBubble.release()
         super.onDestroy()
     }

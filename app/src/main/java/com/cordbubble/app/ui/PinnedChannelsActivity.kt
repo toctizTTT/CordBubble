@@ -15,7 +15,7 @@ import com.cordbubble.app.core.prefs.PinnedChannelStore
 import com.cordbubble.app.databinding.ActivityPinnedChannelsBinding
 import com.cordbubble.app.databinding.ItemPinnedChannelBinding
 
-class PinnedChannelsActivity : AppCompatActivity() {
+class PinnedChannelsActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener {
 
     private lateinit var binding: ActivityPinnedChannelsBinding
 
@@ -33,7 +33,22 @@ class PinnedChannelsActivity : AppCompatActivity() {
 
         binding.btnBack.setOnClickListener { finish() }
         binding.btnAddPinned.setOnClickListener { onAddChannelClicked() }
+        CordBubbleApp.instance.registerStyleListener(this)
+        com.cordbubble.app.core.theme.LauncherThemeApplier.apply(this, binding.root)
         renderList()
+    }
+
+    override fun onStyleChanged() {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                com.cordbubble.app.core.theme.LauncherThemeApplier.apply(this, binding.root)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        CordBubbleApp.instance.unregisterStyleListener(this)
+        super.onDestroy()
     }
 
     private fun onAddChannelClicked() {

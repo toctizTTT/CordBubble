@@ -6,6 +6,8 @@
 -keep class com.cordbubble.app.config.** { *; }
 -keep class com.cordbubble.app.core.prefs.** { *; }
 -keep class com.cordbubble.app.core.update.** { *; }
+-keep class com.cordbubble.app.core.patcher.** { *; }
+-keep class com.cordbubble.app.core.theme.** { *; }
 
 # AndroidX WebKit
 -keep class androidx.webkit.** { *; }

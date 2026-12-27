@@ -5,18 +5,26 @@
     var BOOT_START_MS = (window.performance && performance.now) ? performance.now() : Date.now();
     var MAX_PLUGIN_ERRORS = 5;
 
-    // Exact 5-tier CSS Layering (deterministic cascade)
+    // Exact 5-tier CSS Layering (deterministic cascade — fc-layer-1..5)
     var LAYER_ORDER = [
-        "cb-layer-1-tokens",
-        "cb-layer-2-base",
-        "cb-layer-3-layout",
-        "cb-layer-4-plugins",
-        "cb-layer-5-custom"
+        "fc-layer-1-tokens",
+        "fc-layer-2-base",
+        "fc-layer-3-layout",
+        "fc-layer-4-plugins",
+        "fc-layer-5-custom"
     ];
+    var LEGACY_LAYER_MAP = {
+        "cb-layer-1-tokens": "fc-layer-1-tokens",
+        "cb-layer-2-base": "fc-layer-2-base",
+        "cb-layer-3-layout": "fc-layer-3-layout",
+        "cb-layer-4-plugins": "fc-layer-4-plugins",
+        "cb-layer-5-custom": "fc-layer-5-custom"
+    };
 
-    if (window.__cordBubbleCoreInstalled && window.__CordBubbleCore) {
-        if (window.__CORDBUBBLE_BOOT_CONFIG__) {
-            try { window.__CordBubbleCore.applyConfig(window.__CORDBUBBLE_BOOT_CONFIG__); } catch (_e) {}
+    if (window.__cordBubbleCoreInstalled && window.__FloatCordCore) {
+        var nextCfg = window.__FLOATCORD_BOOT_CONFIG__ || window.__CORDBUBBLE_BOOT_CONFIG__;
+        if (nextCfg) {
+            try { window.__FloatCordCore.applyConfig(nextCfg); } catch (_e) {}
         }
         return;
     }
@@ -69,7 +77,7 @@
         tokens: { bg: "#313338", input: "#383A40", accent: "#E31B1B", textScale: 95, density: "balanced", radius: "8px" },
         quickCss: "",
         otaRules: null
-    }, window.__CORDBUBBLE_BOOT_CONFIG__ || {});
+    }, window.__FLOATCORD_BOOT_CONFIG__ || window.__CORDBUBBLE_BOOT_CONFIG__ || {});
 
     function mergeBootConfig(base, inc) {
         var out = {
@@ -81,7 +89,9 @@
             pluginSettings: {},
             tokens: {},
             quickCss: typeof inc.quickCss === "string" ? inc.quickCss : (base.quickCss || ""),
-            otaRules: inc.otaRules || base.otaRules || null
+            otaRules: inc.otaRules || base.otaRules || null,
+            theme: inc.theme || base.theme || null,
+            archetype: inc.archetype || base.archetype || null
         };
         var k;
         for (k in base.enabledPlugins) out.enabledPlugins[k] = !!base.enabledPlugins[k];
@@ -214,6 +224,7 @@
 
     // ---- Layer 3: Deterministic 5-Tier Style Layering ----
     var layerTexts = {};
+    var pluginExtraCssMap = Object.create(null);
     var baseStaticCss =
         "html,body,#app-mount{overscroll-behavior:contain !important;}" +
         '[class*="chatContent_"],[class*="form_"],[class*="channelTextArea_"],[class*="scrollableContainer_"]{overflow:visible !important;}' +
@@ -231,25 +242,26 @@
     var compactCssText = "";
 
     function setStyleLayer(layerId, enabled, cssText) {
-        if (LAYER_ORDER.indexOf(layerId) < 0) return;
-        layerTexts[layerId] = (enabled && cssText) ? String(cssText) : "";
+        var mapped = LEGACY_LAYER_MAP[layerId] || layerId;
+        if (LAYER_ORDER.indexOf(mapped) < 0) return;
+        layerTexts[mapped] = (enabled && cssText) ? String(cssText) : "";
         var root = document.head || document.documentElement;
         if (!root) return;
 
-        var el = document.getElementById(layerId);
-        var text = layerTexts[layerId];
+        var el = document.getElementById(mapped);
+        var text = layerTexts[mapped];
         if (!text) {
             if (el && el.parentNode) el.parentNode.removeChild(el);
             return;
         }
         if (!el) {
             el = document.createElement("style");
-            el.id = layerId;
-            el.setAttribute("data-cb-layer", layerId);
+            el.id = mapped;
+            el.setAttribute("data-fc-layer", mapped);
         }
         if (el.textContent !== text) el.textContent = text;
 
-        var idx = LAYER_ORDER.indexOf(layerId);
+        var idx = LAYER_ORDER.indexOf(mapped);
         var anchor = null;
         for (var j = idx + 1; j < LAYER_ORDER.length; j++) {
             var nextEl = document.getElementById(LAYER_ORDER[j]);
@@ -265,23 +277,53 @@
         }
     }
 
+    function setPluginExtraCss(id, cssText) {
+        if (!id) return;
+        if (cssText && String(cssText).trim()) pluginExtraCssMap[id] = String(cssText);
+        else delete pluginExtraCssMap[id];
+        rebuildPluginStyles();
+    }
+
     function rebuildTokensLayer() {
         var t = bootConfig.tokens || {};
-        var css = ":root{" +
-            "--cb-bg:" + (t.bg || "#313338") + ";" +
-            "--cb-input:" + (t.input || "#383A40") + ";" +
-            "--cb-accent:" + (t.accent || "#E31B1B") + ";" +
-            "--cb-text-scale:" + Number(t.textScale || 95) + "%;" +
-            "--cb-radius:" + (t.radius || "8px") + ";" +
+        var th = bootConfig.theme || {};
+        var bg = th.canvas || t.bg || "#0A0A0A";
+        var surface = th.surface || "#141414";
+        var input = th.surfaceElevated || t.input || "#1C1C1C";
+        var border = th.border || "#262626";
+        var text = th.textPrimary || "#FAFAFA";
+        var textSec = th.textSecondary || "#A1A1AA";
+        var accent = th.accent || t.accent || "#E31B1B";
+        var radius = t.radius || "8px";
+        var fontUrl = t.customFontUrl || "";
+        var fontFaceCss = "";
+        var fontVar = "inherit";
+        if (t.fontFamily === "custom" && fontUrl) {
+            var fmt = fontUrl.indexOf(".otf") >= 0 ? "opentype" : "truetype";
+            fontFaceCss = "@font-face{font-family:\"FloatCordCustom\";src:url(\"" + fontUrl + "\") format(\"" + fmt + "\");font-display:swap;}";
+            fontVar = "\"FloatCordCustom\",sans-serif";
+        } else if (t.fontFamily === "serif") {
+            fontVar = "Georgia,serif";
+        } else if (t.fontFamily === "mono") {
+            fontVar = "ui-monospace,monospace";
+        } else if (t.fontFamily === "sans") {
+            fontVar = "Inter,Roboto,sans-serif";
+        }
+        var css = fontFaceCss + ":root{" +
+            "--fc-canvas:" + bg + ";--fc-surface:" + surface + ";--fc-surface-elevated:" + input + ";" +
+            "--fc-border:" + border + ";--fc-text:" + text + ";--fc-text-secondary:" + textSec + ";" +
+            "--fc-accent:" + accent + ";--fc-radius:" + radius + ";--fc-font:" + fontVar + ";" +
+            "--cb-bg:" + bg + ";--cb-input:" + input + ";--cb-accent:" + accent + ";" +
+            "--cb-text-scale:" + Number(t.textScale || 95) + "%;--cb-radius:" + radius + ";" +
             "}";
-        setStyleLayer("cb-layer-1-tokens", true, css);
+        setStyleLayer("fc-layer-1-tokens", true, css);
     }
 
     function rebuildBaseLayer() {
         var combined = (compactCssEnabled && compactCssText)
             ? (baseStaticCss + "\n" + compactCssText)
             : baseStaticCss;
-        setStyleLayer("cb-layer-2-base", true, combined);
+        setStyleLayer("fc-layer-2-base", true, combined);
     }
 
     function setCompactCss(enabled, cssText) {
@@ -298,7 +340,7 @@
     }
 
     function rebuildCustomCssLayer() {
-        setStyleLayer("cb-layer-5-custom", !bootConfig.safeMode && !!bootConfig.quickCss, bootConfig.quickCss || "");
+        setStyleLayer("fc-layer-5-custom", !bootConfig.safeMode && !!bootConfig.quickCss, bootConfig.quickCss || "");
     }
 
     // ---- Layer 2: Mini Webpack/Rspack Patcher & Flux Bridge (CSP-safe, NO eval!) ----
@@ -662,7 +704,7 @@
 
     function rebuildPluginStyles() {
         if (bootConfig.safeMode) {
-            setStyleLayer("cb-layer-4-plugins", false, "");
+            setStyleLayer("fc-layer-4-plugins", false, "");
             return;
         }
         var buf = [];
@@ -674,7 +716,10 @@
                 buf.push("/* " + id + " */\n" + def.styles);
             }
         }
-        setStyleLayer("cb-layer-4-plugins", buf.length > 0, buf.join("\n"));
+        for (var ek in pluginExtraCssMap) {
+            if (pluginExtraCssMap[ek]) buf.push("/* extra:" + ek + " */\n" + pluginExtraCssMap[ek]);
+        }
+        setStyleLayer("fc-layer-4-plugins", buf.length > 0, buf.join("\n"));
     }
 
     function refreshActivePluginsDiag() {
@@ -689,10 +734,47 @@
         bootConfig.safeMode = true;
         diagnostics.safeMode = true;
         for (var i = 0; i < pluginOrder.length; i++) disablePlugin(pluginOrder[i]);
-        setStyleLayer("cb-layer-4-plugins", false, "");
-        setStyleLayer("cb-layer-5-custom", false, "");
+        pluginExtraCssMap = Object.create(null);
+        setStyleLayer("fc-layer-4-plugins", false, "");
+        setStyleLayer("fc-layer-5-custom", false, "");
         if (masterObserver) { masterObserver.disconnect(); masterObserver = null; }
         bridgePost({ type: "core_diag", reason: reason || "safe_mode", diagnostics: buildDiagnostics() });
+    }
+
+    // ---- Mini Element Inspector (1-tap capture, auto-disables so clicks never jam) ----
+    var inspectorArmed = false;
+    var inspectorHandler = null;
+    function deriveStableSelector(el) {
+        if (!el || el.nodeType !== 1) return "";
+        var aria = el.getAttribute("aria-label");
+        if (aria) return el.tagName.toLowerCase() + '[aria-label="' + aria.replace(/"/g, '\\"').slice(0, 40) + '"]';
+        var role = el.getAttribute("role");
+        var cls = (typeof el.className === "string" ? el.className : "").split(/\s+/);
+        for (var i = 0; i < cls.length; i++) {
+            var c = cls[i];
+            var u = c.indexOf("_");
+            if (u > 2 && c.length - u <= 9) {
+                return '[class*="' + c.slice(0, u + 1) + '"]';
+            }
+        }
+        if (role) return el.tagName.toLowerCase() + '[role="' + role + '"]';
+        if (el.id) return "#" + el.id;
+        return el.tagName.toLowerCase();
+    }
+    function startInspector() {
+        if (inspectorArmed) return;
+        inspectorArmed = true;
+        inspectorHandler = function (ev) {
+            if (!inspectorArmed) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            inspectorArmed = false;
+            document.removeEventListener("click", inspectorHandler, true);
+            inspectorHandler = null;
+            var sel = deriveStableSelector(ev.target);
+            bridgePost({ type: "inspector_picked", selector: sel });
+        };
+        document.addEventListener("click", inspectorHandler, true);
     }
 
     function applyConfig(nextRaw) {
@@ -1361,8 +1443,8 @@
         };
     }
 
-    // ---- Expose Unified Global Core ----
-    window.__CordBubbleCore = {
+    // ---- Expose Unified Global Core (FloatCord primary + legacy CordBubble alias) ----
+    var coreApi = {
         schemaVersion: SCHEMA_VERSION,
         registerPlugin: registerPlugin,
         selectors: SELECTORS,
@@ -1371,9 +1453,12 @@
         styles: {
             layers: LAYER_ORDER.slice(),
             setLayer: setStyleLayer,
-            setCompactCss: setCompactCss
+            setCompactCss: setCompactCss,
+            setPluginExtraCss: setPluginExtraCss
         },
         setOrientation: setOrientation,
+        startInspector: startInspector,
+        reportUserScriptError: function (msg) { recordError("userscript", msg); },
         webpack: {
             findModule: findModule,
             findByProps: findByProps,
@@ -1406,6 +1491,8 @@
             return JSON.stringify(buildDiagnostics());
         }
     };
+    window.__FloatCordCore = coreApi;
+    window.__CordBubbleCore = coreApi;
 
     // Boot early at DocumentStart!
     if (bootConfig.patcherEnabled && !bootConfig.safeMode) {

@@ -43,6 +43,14 @@ object AppPrefs {
     private const val KEY_CORE_BOOT_CRASH_COUNT = "core_boot_crash_count"
     private const val KEY_PLUGIN_SETTINGS_JSON = "plugin_settings_json"
     private const val KEY_WALLPAPER_PATH = "chat_wallpaper_path"
+    private const val KEY_THEME_STATE_JSON = "fc_theme_state_json"
+    private const val KEY_USER_SCRIPT = "fc_user_script"
+    private const val KEY_SAFE_SNAPSHOT_JSON = "fc_last_safe_snapshot_json"
+    private const val KEY_ROLLBACK_DEADLINE_MS = "fc_rollback_deadline_ms"
+    private const val KEY_LAUNCHER_WALL_VER = "fc_launcher_wall_ver"
+    private const val KEY_CHAT_WALL_VER = "fc_chat_wall_ver"
+    private const val KEY_CUSTOM_FONT_VER = "fc_custom_font_ver"
+    private const val KEY_CUSTOM_FONT_EXT = "fc_custom_font_ext"
     private const val AVATAR_FILE_NAME = "custom_avatar.png"
     private const val WALLPAPER_FILE_NAME = "chat_wallpaper.jpg"
 
@@ -229,6 +237,58 @@ object AppPrefs {
             prefs.edit().putString(KEY_QUICK_CSS, value).apply()
         }
 
+    var userScriptText: String
+        get() = prefs.getString(KEY_USER_SCRIPT, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_USER_SCRIPT, value).apply()
+        }
+
+    var themeStateJson: String?
+        get() = prefs.getString(KEY_THEME_STATE_JSON, null)
+        set(value) {
+            if (value.isNullOrBlank()) prefs.edit().remove(KEY_THEME_STATE_JSON).apply()
+            else prefs.edit().putString(KEY_THEME_STATE_JSON, value).apply()
+        }
+
+    var lastSafeSnapshotJson: String?
+        get() = prefs.getString(KEY_SAFE_SNAPSHOT_JSON, null)
+        set(value) {
+            if (value.isNullOrBlank()) prefs.edit().remove(KEY_SAFE_SNAPSHOT_JSON).apply()
+            else prefs.edit().putString(KEY_SAFE_SNAPSHOT_JSON, value).apply()
+        }
+
+    var pendingRollbackDeadlineMs: Long
+        get() = prefs.getLong(KEY_ROLLBACK_DEADLINE_MS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_ROLLBACK_DEADLINE_MS, value).apply()
+        }
+
+    var launcherWallpaperVersion: Long
+        get() = prefs.getLong(KEY_LAUNCHER_WALL_VER, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAUNCHER_WALL_VER, value).apply()
+        }
+
+    var chatWallpaperVersion: Long
+        get() = prefs.getLong(KEY_CHAT_WALL_VER, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_CHAT_WALL_VER, value).apply()
+        }
+
+    var customFontVersion: Long
+        get() = prefs.getLong(KEY_CUSTOM_FONT_VER, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_CUSTOM_FONT_VER, value).apply()
+        }
+
+    var customFontExt: String
+        get() = prefs.getString(KEY_CUSTOM_FONT_EXT, "ttf") ?: "ttf"
+        set(value) {
+            prefs.edit().putString(KEY_CUSTOM_FONT_EXT, value).apply()
+        }
+
+    fun appFilesDir(): File = filesDir
+
     var cachedOtaRulesJson: String?
         get() = prefs.getString(KEY_OTA_RULES_JSON, null)
         set(value) {
@@ -302,67 +362,22 @@ object AppPrefs {
     }
 
     fun saveChatWallpaperFromUri(context: Context, uri: Uri): String? {
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            val maxDim = 960
-            var sampleSize = 1
-            while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDim * 2) {
-                sampleSize *= 2
-            }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val rawBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return null
-            val scale = minOf(1f, maxDim.toFloat() / max(rawBitmap.width, rawBitmap.height).toFloat())
-            val finalBmp = if (scale < 1f) {
-                Bitmap.createScaledBitmap(
-                    rawBitmap,
-                    (rawBitmap.width * scale).toInt().coerceAtLeast(1),
-                    (rawBitmap.height * scale).toInt().coerceAtLeast(1),
-                    true
-                )
-            } else rawBitmap
-            val target = File(filesDir, WALLPAPER_FILE_NAME)
-            FileOutputStream(target).use { out ->
-                finalBmp.compress(Bitmap.CompressFormat.JPEG, 76, out)
-            }
-            if (finalBmp !== rawBitmap) finalBmp.recycle()
-            rawBitmap.recycle()
-            chatWallpaperPath = target.absolutePath
-            cachedWallpaperDataUri = null
-            target.absolutePath
-        } catch (_: Exception) {
-            null
+        val saved = com.cordbubble.app.core.theme.WallpaperEngine.saveChatWallpaperFromUri(context, uri)
+        if (saved != null) {
+            chatWallpaperPath = saved
         }
+        return saved
     }
 
     fun clearChatWallpaper() {
-        val file = File(filesDir, WALLPAPER_FILE_NAME)
-        if (file.exists()) file.delete()
+        com.cordbubble.app.core.theme.WallpaperEngine.clearChatWallpaper(contextFilesDir = filesDir)
         chatWallpaperPath = null
-        cachedWallpaperDataUri = null
     }
 
-    @Volatile
-    private var cachedWallpaperDataUri: String? = null
-
-    fun loadChatWallpaperDataUri(): String? {
-        val path = chatWallpaperPath ?: return null
-        cachedWallpaperDataUri?.let { return it }
-        return try {
-            val file = File(path)
-            if (!file.exists() || file.length() > 1_200_000L) return null
-            val b64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
-            val uri = "data:image/jpeg;base64,$b64"
-            cachedWallpaperDataUri = uri
-            uri
-        } catch (_: Exception) {
-            null
-        }
+    fun getChatWallpaperLocalUrl(): String? {
+        val file = com.cordbubble.app.core.theme.WallpaperEngine.getChatWallpaperFile(filesDir) ?: return null
+        val ver = chatWallpaperVersion.takeIf { it > 0L } ?: file.lastModified()
+        return "https://discord.com/__fc_local__/chat_wallpaper.jpg?v=$ver"
     }
 
     fun getEnabledPluginsMap(): MutableMap<String, Boolean> {
