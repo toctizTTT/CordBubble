@@ -65,7 +65,6 @@ class SettingsActivity : AppCompatActivity() {
                 else -> TabBarMode.ALL
             }
             CordBubbleApp.instance.notifyStyleChanged()
-            BubbleOverlayService.reloadStyle(this)
         }
 
         binding.btnManagePinned.setOnClickListener {
@@ -79,12 +78,10 @@ class SettingsActivity : AppCompatActivity() {
         binding.switchCompactCss.setOnCheckedChangeListener { _, checked ->
             AppPrefs.isCompactCssEnabled = checked
             CordBubbleApp.instance.notifyStyleChanged()
-            BubbleOverlayService.reloadStyle(this)
         }
         binding.switchSafeMode.setOnCheckedChangeListener { _, checked ->
             AppPrefs.isSafeModeEnabled = checked
             CordBubbleApp.instance.notifyStyleChanged()
-            BubbleOverlayService.reloadStyle(this)
         }
         binding.switchDndBadge.setOnCheckedChangeListener { _, checked ->
             AppPrefs.isDndTitleBadgeEnabled = checked

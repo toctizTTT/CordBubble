@@ -23,6 +23,7 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
@@ -90,6 +91,8 @@ class BubbleOverlayService : Service(),
 
     private var isPanelExpanded = false
     private var isAwaitingFilePicker = false
+    private var isDismissTargetVisible = false
+    private var isDestroyed = false
     private var isBubbleAttached = false
     private var isDismissAttached = false
     private var isPanelAttached = false
@@ -105,6 +108,9 @@ class BubbleOverlayService : Service(),
 
     override fun onCreate() {
         super.onCreate()
+        // Always satisfy startForegroundService() contract BEFORE any early stopSelf()
+        startForegroundSafely()
+
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return
@@ -114,7 +120,6 @@ class BubbleOverlayService : Service(),
         themedContext = ContextThemeWrapper(this, R.style.Theme_CordBubble)
         inflater = LayoutInflater.from(themedContext)
 
-        startForegroundSafely()
         CordBubbleApp.instance.isOverlayServiceRunning = true
         CordBubbleApp.instance.registerStyleListener(this)
         CordBubbleApp.instance.activeFilePickerListener = this
@@ -193,7 +198,7 @@ class BubbleOverlayService : Service(),
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         ) {
             mainHandler.post {
-                if (!isPanelExpanded && !isAwaitingFilePicker) {
+                if (!isDestroyed && !isPanelExpanded && !isAwaitingFilePicker) {
                     webEngine?.forceHibernateNow()
                 }
             }
@@ -203,17 +208,40 @@ class BubbleOverlayService : Service(),
     // ---- File picker z-order fix (NEVER pauses/freezes WebView!) ----
     override fun onFilePickerOpened() {
         mainHandler.post {
-            if (isAwaitingFilePicker) return@post
+            if (isDestroyed || isAwaitingFilePicker) return@post
             isAwaitingFilePicker = true
-            panelView?.visibility = View.GONE
+            panelView?.let { pView ->
+                pView.animate().cancel()
+                pView.visibility = View.GONE
+                if (isPanelAttached) {
+                    panelParams.flags = panelParams.flags or
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    try {
+                        windowManager.updateViewLayout(pView, panelParams)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
             bubbleView?.visibility = View.GONE
         }
     }
 
     override fun onFilePickerClosed() {
         mainHandler.post {
-            if (!isAwaitingFilePicker) return@post
+            if (isDestroyed || !isAwaitingFilePicker) return@post
             isAwaitingFilePicker = false
+            panelView?.let { pView ->
+                panelParams.flags = panelParams.flags and
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                if (isPanelAttached) {
+                    try {
+                        windowManager.updateViewLayout(pView, panelParams)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
             if (isPanelExpanded) {
                 panelView?.visibility = View.VISIBLE
                 bubbleView?.visibility = View.GONE
@@ -228,6 +256,9 @@ class BubbleOverlayService : Service(),
     private fun recoverFromStuckFilePicker() {
         FilePickerProxyActivity.cancelPendingCallback()
         isAwaitingFilePicker = false
+        panelParams.flags = panelParams.flags and
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         expandPanel()
     }
 
@@ -387,11 +418,17 @@ class BubbleOverlayService : Service(),
 
         pView.onBackPressedListener = {
             if (isPanelExpanded) {
-                val handledByWeb = webEngine?.goBackInPage() ?: false
-                if (!handledByWeb) {
-                    collapsePanel()
+                if (currentImeBottomPx > 0) {
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.hideSoftInputFromWindow(pView.windowToken, 0)
+                    true
+                } else {
+                    val handledByWeb = webEngine?.goBackInPage() ?: false
+                    if (!handledByWeb) {
+                        collapsePanel()
+                    }
+                    true
                 }
-                true
             } else {
                 false
             }
@@ -553,7 +590,9 @@ class BubbleOverlayService : Service(),
     }
 
     override fun onStyleChanged() {
-        mainHandler.post { applyStyleHotReload() }
+        mainHandler.post {
+            if (!isDestroyed) applyStyleHotReload()
+        }
     }
 
     private fun applyStyleHotReload() {
@@ -590,15 +629,10 @@ class BubbleOverlayService : Service(),
         val bounds = OemCompatibilityHelper.getSafeScreenBounds(this)
         val isLandscape = bounds.totalWidth > bounds.totalHeight
 
-        // Always keep bottom inset synchronized with active IME so input never sinks behind keyboard
+        // Window height already excludes activeBottomInset (NO double-subtraction in view padding!)
         val activeBottomInset = maxOf(currentImeBottomPx, currentSystemBarBottomPx)
         val basePad = OemCompatibilityHelper.dpToPx(this, 6)
-        pView.setPadding(
-            basePad,
-            basePad,
-            basePad,
-            if (currentImeBottomPx > 0) activeBottomInset + basePad else basePad
-        )
+        pView.setPadding(basePad, basePad, basePad, basePad)
 
         val widthPct = if (isLandscape) style.panelWidthPercent.coerceAtMost(72) else style.panelWidthPercent
         val desiredW = (bounds.usableWidth * widthPct / 100f).toInt().coerceAtLeast(
@@ -609,7 +643,9 @@ class BubbleOverlayService : Service(),
             OemCompatibilityHelper.dpToPx(this, 220)
         )
         val desiredH = if (currentImeBottomPx > 0) {
-            (availableH * 0.96f).toInt().coerceAtLeast(OemCompatibilityHelper.dpToPx(this, 220))
+            (availableH - OemCompatibilityHelper.dpToPx(this, 8)).coerceAtLeast(
+                OemCompatibilityHelper.dpToPx(this, 220)
+            )
         } else {
             val hPct = if (isLandscape) style.panelHeightPercent.coerceAtLeast(78) else style.panelHeightPercent
             (availableH * hPct / 100f).toInt().coerceAtLeast(OemCompatibilityHelper.dpToPx(this, 280))
@@ -628,7 +664,7 @@ class BubbleOverlayService : Service(),
             0
         }
 
-        if (isPanelAttached) {
+        if (isPanelAttached && pView.isAttachedToWindow) {
             try {
                 windowManager.updateViewLayout(pView, panelParams)
             } catch (_: Exception) {
@@ -638,7 +674,11 @@ class BubbleOverlayService : Service(),
 
     private fun expandPanel() {
         val pView = panelView ?: return
+        pView.animate().cancel()
         if (isPanelExpanded) {
+            pView.alpha = 1f
+            pView.scaleX = 1f
+            pView.scaleY = 1f
             pView.visibility = View.VISIBLE
             updatePanelGeometry()
             return
@@ -672,6 +712,7 @@ class BubbleOverlayService : Service(),
 
     private fun collapsePanel() {
         val pView = panelView ?: return
+        pView.animate().cancel()
         if (!isPanelExpanded) return
         isPanelExpanded = false
         currentImeBottomPx = 0
@@ -692,11 +733,14 @@ class BubbleOverlayService : Service(),
 
     private fun showDismissTarget() {
         val dView = dismissView ?: return
+        isDismissTargetVisible = true
+        dView.animate().cancel()
         if (!isDismissAttached) {
             try {
                 windowManager.addView(dView, dismissParams)
                 isDismissAttached = true
             } catch (_: Exception) {
+                isDismissTargetVisible = false
                 return
             }
         }
@@ -708,13 +752,15 @@ class BubbleOverlayService : Service(),
 
     private fun hideDismissTarget() {
         val dView = dismissView ?: return
+        isDismissTargetVisible = false
+        dView.animate().cancel()
         if (!isDismissAttached) return
         dView.animate()
             .alpha(0f)
             .translationY(40f)
             .setDuration(120L)
             .withEndAction {
-                if (isDismissAttached) {
+                if (!isDismissTargetVisible && isDismissAttached && !isDestroyed) {
                     try {
                         windowManager.removeView(dView)
                     } catch (_: Exception) {
@@ -923,11 +969,22 @@ class BubbleOverlayService : Service(),
     }
 
     override fun onDestroy() {
+        isDestroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
         CordBubbleApp.instance.unregisterStyleListener(this)
         if (CordBubbleApp.instance.activeFilePickerListener === this) {
             CordBubbleApp.instance.activeFilePickerListener = null
         }
+        if (isAwaitingFilePicker) {
+            FilePickerProxyActivity.cancelPendingCallback()
+            isAwaitingFilePicker = false
+        }
         CordBubbleApp.instance.isOverlayServiceRunning = false
+
+        bubbleView?.animate()?.cancel()
+        dismissView?.animate()?.cancel()
+        panelView?.animate()?.cancel()
+
         physicsController?.destroy()
         physicsController = null
 
@@ -940,6 +997,11 @@ class BubbleOverlayService : Service(),
         isDismissAttached = false
         removeViewSafely(panelView, isPanelAttached)
         isPanelAttached = false
+
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
 
         super.onDestroy()
     }
@@ -976,8 +1038,10 @@ class BubbleOverlayService : Service(),
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, BubbleOverlayService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            try {
+                context.stopService(Intent(context, BubbleOverlayService::class.java))
+            } catch (_: Exception) {
+            }
         }
 
         fun reloadStyle(context: Context) {

@@ -32,7 +32,8 @@ import org.json.JSONObject
 
 class DiscordWebEngine(
     rawContext: Context,
-    private val listener: EngineListener
+    private val listener: EngineListener,
+    private val notifyOverlayOnFilePicker: Boolean = true
 ) {
     interface EngineListener {
         fun onUnreadChanged(count: Int, hasDot: Boolean)
@@ -164,12 +165,15 @@ class DiscordWebEngine(
                 val acceptTypes = fileChooserParams?.acceptTypes ?: emptyArray()
                 val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                 // Hide floating overlay BEFORE launching picker so system picker is never occluded
-                CordBubbleApp.instance.notifyFilePickerOpened()
+                if (notifyOverlayOnFilePicker) {
+                    CordBubbleApp.instance.notifyFilePickerOpened()
+                }
                 FilePickerProxyActivity.launch(
                     context = themedContext,
                     acceptTypes = acceptTypes,
                     allowMultiple = allowMultiple,
-                    callback = filePathCallback
+                    callback = filePathCallback,
+                    notifyOverlay = notifyOverlayOnFilePicker
                 )
                 return true
             }
@@ -481,6 +485,7 @@ class DiscordWebEngine(
         private fun isAllowedInWebViewHost(host: String): Boolean {
             return host == "discord.com" ||
                 host.endsWith(".discord.com") ||
+                host == "discord.gg" ||
                 host == "discordapp.com" ||
                 host.endsWith(".discordapp.com") ||
                 host == "discordapp.net" ||
@@ -488,7 +493,10 @@ class DiscordWebEngine(
                 host.endsWith(".hcaptcha.com") ||
                 host == "hcaptcha.com" ||
                 host == "accounts.google.com" ||
-                host == "challenges.cloudflare.com"
+                host == "challenges.cloudflare.com" ||
+                host.endsWith(".cloudflare.com") ||
+                host.endsWith(".recaptcha.net") ||
+                host.endsWith(".gstatic.com")
         }
 
         fun getWebViewVersionLabel(context: Context): String {

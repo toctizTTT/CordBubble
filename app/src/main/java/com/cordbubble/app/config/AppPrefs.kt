@@ -128,7 +128,7 @@ object AppPrefs {
             val cropX = (rawBitmap.width - side) / 2
             val cropY = (rawBitmap.height - side) / 2
             val square = Bitmap.createBitmap(rawBitmap, cropX, cropY, side, side)
-            val finalSide = minOf(side, 256)
+            val finalSide = minOf(side, 192)
             val scaled = if (side != finalSide) {
                 Bitmap.createScaledBitmap(square, finalSide, finalSide, true)
             } else {

@@ -3,7 +3,8 @@
 -keep class com.cordbubble.app.service.** { *; }
 -keep class com.cordbubble.app.ui.** { *; }
 -keep class com.cordbubble.app.overlay.** { *; }
--keep class com.cordbubble.app.config.BubbleStyleConfig { *; }
+-keep class com.cordbubble.app.config.** { *; }
+-keep class com.cordbubble.app.core.prefs.** { *; }
 
 # AndroidX WebKit
 -keep class androidx.webkit.** { *; }

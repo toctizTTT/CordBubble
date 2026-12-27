@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Toast
@@ -22,7 +24,7 @@ import com.cordbubble.app.config.DiscordInnerTheme
 import com.cordbubble.app.config.DiscordUiConfig
 import com.cordbubble.app.config.MessageDensity
 import com.cordbubble.app.databinding.ActivityBubbleCustomizeBinding
-import com.cordbubble.app.service.BubbleOverlayService
+import com.google.android.material.slider.Slider
 
 class BubbleCustomizeActivity : AppCompatActivity() {
 
@@ -30,6 +32,13 @@ class BubbleCustomizeActivity : AppCompatActivity() {
     private var currentConfig: BubbleStyleConfig = BubbleStyleConfig()
     private var currentUiConfig: DiscordUiConfig = DiscordUiConfig()
     private var isBindingControls = false
+    private val commitHandler = Handler(Looper.getMainLooper())
+    private var hasPendingCommit = false
+    private val debouncedCommitRunnable = Runnable {
+        if (hasPendingCommit) {
+            commitAndHotReload(showToast = false)
+        }
+    }
 
     private val pickAvatarLauncher = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -211,23 +220,41 @@ class BubbleCustomizeActivity : AppCompatActivity() {
     }
 
     private fun setupSlidersAndSwitches() {
+        val flushOnStop = object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) {}
+            override fun onStopTrackingTouch(slider: Slider) {
+                if (hasPendingCommit) commitAndHotReload(showToast = false)
+            }
+        }
+        listOf(
+            binding.sliderBubbleSize,
+            binding.sliderBorderWidth,
+            binding.sliderActiveAlpha,
+            binding.sliderIdleAlpha,
+            binding.sliderEdgeTuck,
+            binding.sliderPanelWidth,
+            binding.sliderPanelHeight,
+            binding.sliderPanelAlpha,
+            binding.sliderFontScale
+        ).forEach { it.addOnSliderTouchListener(flushOnStop) }
+
         binding.sliderBubbleSize.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateConfig { it.copy(sizeDp = value.toInt()) }
+            if (fromUser && !isBindingControls) updateConfig(debounce = true) { it.copy(sizeDp = value.toInt()) }
         }
         binding.sliderBorderWidth.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateConfig { it.copy(borderWidthDp = value.toInt()) }
+            if (fromUser && !isBindingControls) updateConfig(debounce = true) { it.copy(borderWidthDp = value.toInt()) }
         }
         binding.sliderActiveAlpha.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateConfig { it.copy(activeAlphaPercent = value.toInt()) }
+            if (fromUser && !isBindingControls) updateConfig(debounce = true) { it.copy(activeAlphaPercent = value.toInt()) }
         }
         binding.sliderIdleAlpha.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateConfig { it.copy(idleAlphaPercent = value.toInt()) }
+            if (fromUser && !isBindingControls) updateConfig(debounce = true) { it.copy(idleAlphaPercent = value.toInt()) }
         }
         binding.switchAutoTuck.setOnCheckedChangeListener { _, checked ->
             if (!isBindingControls) updateConfig { it.copy(autoTuckOnCollapse = checked) }
         }
         binding.sliderEdgeTuck.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateConfig { it.copy(edgeTuckPercent = value.toInt()) }
+            if (fromUser && !isBindingControls) updateConfig(debounce = true) { it.copy(edgeTuckPercent = value.toInt()) }
         }
         binding.chipGroupDimDelay.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
@@ -242,13 +269,13 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         }
 
         binding.sliderPanelWidth.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateConfig { it.copy(panelWidthPercent = value.toInt()) }
+            if (fromUser && !isBindingControls) updateConfig(debounce = true) { it.copy(panelWidthPercent = value.toInt()) }
         }
         binding.sliderPanelHeight.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateConfig { it.copy(panelHeightPercent = value.toInt()) }
+            if (fromUser && !isBindingControls) updateConfig(debounce = true) { it.copy(panelHeightPercent = value.toInt()) }
         }
         binding.sliderPanelAlpha.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateConfig { it.copy(panelAlphaPercent = value.toInt()) }
+            if (fromUser && !isBindingControls) updateConfig(debounce = true) { it.copy(panelAlphaPercent = value.toInt()) }
         }
 
         binding.switchSnapEdge.setOnCheckedChangeListener { _, checked ->
@@ -280,7 +307,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             updateUiConfig { it.copy(innerTheme = theme) }
         }
         binding.sliderFontScale.addOnChangeListener { _, value, fromUser ->
-            if (fromUser && !isBindingControls) updateUiConfig { it.copy(messageFontScalePercent = value.toInt()) }
+            if (fromUser && !isBindingControls) updateUiConfig(debounce = true) { it.copy(messageFontScalePercent = value.toInt()) }
         }
         binding.chipGroupDensity.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
@@ -311,18 +338,24 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateConfig(transform: (BubbleStyleConfig) -> BubbleStyleConfig) {
+    private fun updateConfig(debounce: Boolean = false, transform: (BubbleStyleConfig) -> BubbleStyleConfig) {
         currentConfig = transform(currentConfig).clamped()
         updateLabels()
         renderPreview()
-        commitAndHotReload(showToast = false)
+        if (debounce) scheduleDebouncedCommit() else commitAndHotReload(showToast = false)
     }
 
-    private fun updateUiConfig(transform: (DiscordUiConfig) -> DiscordUiConfig) {
+    private fun updateUiConfig(debounce: Boolean = false, transform: (DiscordUiConfig) -> DiscordUiConfig) {
         currentUiConfig = transform(currentUiConfig).clamped()
         updateLabels()
         renderInnerChatPreview()
-        commitAndHotReload(showToast = false)
+        if (debounce) scheduleDebouncedCommit() else commitAndHotReload(showToast = false)
+    }
+
+    private fun scheduleDebouncedCommit() {
+        hasPendingCommit = true
+        commitHandler.removeCallbacks(debouncedCommitRunnable)
+        commitHandler.postDelayed(debouncedCommitRunnable, 180L)
     }
 
     private fun syncControlsFromConfig() {
@@ -460,12 +493,25 @@ class BubbleCustomizeActivity : AppCompatActivity() {
     }
 
     private fun commitAndHotReload(showToast: Boolean) {
+        commitHandler.removeCallbacks(debouncedCommitRunnable)
+        hasPendingCommit = false
         AppPrefs.styleConfig = currentConfig
         AppPrefs.discordUiConfig = currentUiConfig
         CordBubbleApp.instance.notifyStyleChanged()
-        BubbleOverlayService.reloadStyle(this)
         if (showToast) {
             Toast.makeText(this, R.string.msg_style_applied, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    override fun onPause() {
+        if (hasPendingCommit) {
+            commitAndHotReload(showToast = false)
+        }
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        commitHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 }

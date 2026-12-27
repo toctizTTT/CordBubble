@@ -14,12 +14,14 @@ import androidx.appcompat.app.AppCompatActivity
 import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class FilePickerProxyActivity : AppCompatActivity() {
 
     private val delivered = AtomicBoolean(false)
     private val watchdogHandler = Handler(Looper.getMainLooper())
     private var launchedPicker = false
+    private var myRequestId: Long = 0L
 
     private val watchdogRunnable = Runnable {
         if (!launchedPicker || isFinishing) {
@@ -61,8 +63,11 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (pendingCallback == null) {
-            CordBubbleApp.instance.notifyFilePickerClosed()
+        myRequestId = intent.getLongExtra(EXTRA_REQUEST_ID, 0L)
+        if (pendingCallback == null || myRequestId != activeRequestId) {
+            if (myRequestId == activeRequestId) {
+                CordBubbleApp.instance.notifyFilePickerClosed()
+            }
             finish()
             return
         }
@@ -136,8 +141,9 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
     private fun finishWithResult(uris: Array<Uri>?) {
         watchdogHandler.removeCallbacks(watchdogRunnable)
+        val isCurrentRequest = (myRequestId == activeRequestId)
         // Step 1: deliver callback exactly once BEFORE closing activity / restoring overlay
-        if (delivered.compareAndSet(false, true)) {
+        if (delivered.compareAndSet(false, true) && isCurrentRequest) {
             val cb = pendingCallback
             pendingCallback = null
             try {
@@ -147,7 +153,9 @@ class FilePickerProxyActivity : AppCompatActivity() {
             }
         }
         // Step 2: immediately tell BubbleOverlayService to bring chat panel back up
-        CordBubbleApp.instance.notifyFilePickerClosed()
+        if (isCurrentRequest && notifyOverlayOnClose) {
+            CordBubbleApp.instance.notifyFilePickerClosed()
+        }
         if (!isFinishing) {
             finish()
             @Suppress("DEPRECATION")
@@ -158,7 +166,8 @@ class FilePickerProxyActivity : AppCompatActivity() {
     override fun onDestroy() {
         watchdogHandler.removeCallbacks(watchdogRunnable)
         if (!isChangingConfigurations) {
-            if (delivered.compareAndSet(false, true)) {
+            val isCurrentRequest = (myRequestId == activeRequestId)
+            if (delivered.compareAndSet(false, true) && isCurrentRequest) {
                 val cb = pendingCallback
                 pendingCallback = null
                 try {
@@ -166,7 +175,9 @@ class FilePickerProxyActivity : AppCompatActivity() {
                 } catch (_: Exception) {
                 }
             }
-            CordBubbleApp.instance.notifyFilePickerClosed()
+            if (isCurrentRequest && notifyOverlayOnClose) {
+                CordBubbleApp.instance.notifyFilePickerClosed()
+            }
         }
         super.onDestroy()
     }
@@ -174,12 +185,22 @@ class FilePickerProxyActivity : AppCompatActivity() {
     companion object {
         private const val EXTRA_ACCEPT_TYPES = "extra_accept_types"
         private const val EXTRA_ALLOW_MULTIPLE = "extra_allow_multiple"
+        private const val EXTRA_REQUEST_ID = "extra_request_id"
         private const val WATCHDOG_TIMEOUT_MS = 180_000L
+
+        private val requestSeq = AtomicLong(0L)
+
+        @Volatile
+        private var activeRequestId: Long = 0L
+
+        @Volatile
+        private var notifyOverlayOnClose: Boolean = true
 
         @Volatile
         private var pendingCallback: ValueCallback<Array<Uri>>? = null
 
         fun cancelPendingCallback() {
+            activeRequestId = requestSeq.incrementAndGet()
             val cb = pendingCallback
             pendingCallback = null
             if (cb != null) {
@@ -194,25 +215,34 @@ class FilePickerProxyActivity : AppCompatActivity() {
             context: Context,
             acceptTypes: Array<String>,
             allowMultiple: Boolean,
-            callback: ValueCallback<Array<Uri>>
+            callback: ValueCallback<Array<Uri>>,
+            notifyOverlay: Boolean = true
         ) {
             cancelPendingCallback()
+            val reqId = requestSeq.incrementAndGet()
+            activeRequestId = reqId
+            notifyOverlayOnClose = notifyOverlay
             pendingCallback = callback
 
             val intent = Intent(context, FilePickerProxyActivity::class.java).apply {
                 putExtra(EXTRA_ACCEPT_TYPES, acceptTypes)
                 putExtra(EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                putExtra(EXTRA_REQUEST_ID, reqId)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             try {
                 context.startActivity(intent)
             } catch (_: Exception) {
-                pendingCallback = null
+                if (activeRequestId == reqId) {
+                    pendingCallback = null
+                }
                 try {
                     callback.onReceiveValue(null)
                 } catch (_: Exception) {
                 }
-                CordBubbleApp.instance.notifyFilePickerClosed()
+                if (notifyOverlay) {
+                    CordBubbleApp.instance.notifyFilePickerClosed()
+                }
             }
         }
     }

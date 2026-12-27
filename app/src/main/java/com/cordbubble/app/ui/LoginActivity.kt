@@ -50,7 +50,7 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
             completeLogin(webEngine?.webView?.url ?: "https://discord.com/channels/@me")
         }
 
-        val engine = DiscordWebEngine(this, this)
+        val engine = DiscordWebEngine(this, this, notifyOverlayOnFilePicker = false)
         webEngine = engine
         binding.loginWebContainer.addView(
             engine.webView,
@@ -124,7 +124,7 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(urlPollRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
         webEngine?.destroy()
         webEngine = null
         super.onDestroy()

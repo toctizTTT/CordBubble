@@ -33,8 +33,8 @@
             }
             var id = ++rafSeq;
             rafQueue.push({ id: id, cb: callback });
-            // Bound queue defensively so memory never grows while frozen
-            if (rafQueue.length > 60) {
+            // Bound queue defensively so memory never grows and unfreeze never spikes
+            if (rafQueue.length > 24) {
                 rafQueue.shift();
             }
             return id;
@@ -329,19 +329,34 @@
     });
 
     function attachTitleObserver() {
-        var head = document.head || document.documentElement;
-        if (!head) return;
-        var observer = new MutationObserver(function () {
-            parseAndSendUnread();
-            if (document.title !== lastTitle) {
-                sendRouteUpdate(false);
-            }
-        });
-        observer.observe(head, {
-            childList: true,
-            subtree: true,
-            characterData: true
-        });
+        var titleObserver = null;
+        function observeTitleNode(titleEl) {
+            if (!titleEl) return;
+            if (titleObserver) titleObserver.disconnect();
+            titleObserver = new MutationObserver(function () {
+                parseAndSendUnread();
+                if (document.title !== lastTitle) {
+                    sendRouteUpdate(false);
+                }
+            });
+            titleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
+        }
+
+        var existingTitle = document.querySelector("title");
+        if (existingTitle) {
+            observeTitleNode(existingTitle);
+        } else if (document.head) {
+            // Lightweight direct-child watch only until <title> is inserted (no head subtree spam!)
+            var headWatcher = new MutationObserver(function () {
+                var t = document.querySelector("title");
+                if (t) {
+                    headWatcher.disconnect();
+                    observeTitleNode(t);
+                    parseAndSendUnread();
+                }
+            });
+            headWatcher.observe(document.head, { childList: true, subtree: false });
+        }
     }
 
     function upsertStyleTag(styleId, enabled, cssText) {
