@@ -237,5 +237,29 @@
     <!-- Diagnostics -->
     <string name="info_device_format">Thiết bị: %1$s • Android %2$s • Trình hiển thị hệ thống %4$s</string>
     <string name="info_security_note">An toàn tài khoản: Không đọc mật khẩu hay mã đăng nhập, chỉ kết nối trực tiếp tới trang chính thức discord.com.</string>
-    <string name="version_format">CordBubble %1$s</string>
+    <string name="version_format">CordBubble v%1$s</string>
+
+    <!-- In-App Auto Update -->
+    <string name="section_update">CẬP NHẬT ỨNG DỤNG</string>
+    <string name="update_banner_title">Có bản cập nhật mới (v%1$s)</string>
+    <string name="update_banner_desc">Cài đè trực tiếp, giữ nguyên tài khoản và cài đặt.</string>
+    <string name="btn_download_update">Tải &amp; Cập nhật</string>
+    <string name="btn_install_update_now">Cài đặt ngay</string>
+    <string name="btn_check_update">Kiểm tra cập nhật</string>
+    <string name="update_current_version">Phiên bản hiện tại: v%1$s (%2$s)</string>
+    <string name="update_checking">Đang kiểm tra…</string>
+    <string name="update_up_to_date">Bạn đang dùng bản mới nhất</string>
+    <string name="update_downloading_percent">Đang tải… %1$d%%</string>
+    <string name="update_downloading_wait">Đang tải bản cập nhật…</string>
+    <string name="update_download_cancelled">Đã hủy tải bản cập nhật.</string>
+    <string name="update_download_ready">Đã tải xong, mở trình cài đặt…</string>
+    <string name="update_size_format">%1$.1f MB</string>
+    <string name="update_perm_title">Cho phép cài đặt bản cập nhật</string>
+    <string name="update_perm_desc">Cần bật quyền cài đặt ứng dụng để cập nhật trực tiếp mà không mất dữ liệu.</string>
+    <string name="update_perm_open_settings">Mở cài đặt</string>
+    <string name="update_err_network">Không kết nối được máy chủ cập nhật. Hãy kiểm tra mạng rồi thử lại.</string>
+    <string name="update_err_rate_limit">Bạn kiểm tra hơi nhanh. Vui lòng thử lại sau ít phút.</string>
+    <string name="update_err_invalid_url">Đường dẫn tệp cập nhật không hợp lệ.</string>
+    <string name="update_err_download">Không tải xong tệp cập nhật. Vui lòng thử tải lại.</string>
+    <string name="update_err_install">Không mở được trình cài đặt trên máy.</string>
 </resources>

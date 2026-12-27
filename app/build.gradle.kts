@@ -3,6 +3,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.coerceAtLeast(1) ?: 0
+val appVersionCode = 100 + ciRunNumber
+val appVersionName = System.getenv("APP_VERSION_NAME")
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: "2.5.$ciRunNumber"
+val buildCommitSha = System.getenv("GITHUB_SHA")
+    ?.trim()
+    ?.takeIf { it.length >= 7 }
+    ?.substring(0, 7)
+    ?: "local"
+
 android {
     namespace = "com.cordbubble.app"
     compileSdk = 35
@@ -11,11 +23,25 @@ android {
         applicationId = "com.cordbubble.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.5.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+
+        buildConfigField("String", "BUILD_COMMIT", "\"$buildCommitSha\"")
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val fixedKeystore = file("signing/cordbubble-debug.jks")
+            if (fixedKeystore.exists()) {
+                storeFile = fixedKeystore
+                storePassword = "android"
+                keyAlias = "cordbubbledebug"
+                keyPassword = "android"
+            }
         }
     }
 
@@ -29,6 +55,7 @@ android {
             )
         }
         debug {
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             applicationIdSuffix = ""
         }

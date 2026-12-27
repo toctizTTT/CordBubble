@@ -33,6 +33,9 @@ object AppPrefs {
     private const val KEY_LANDSCAPE_PURE_CHAT = "landscape_pure_chat_only"
     private const val KEY_LANDSCAPE_SIDEBAR_RIGHT = "landscape_sidebar_on_right"
     private const val KEY_DESKTOP_MODE = "discord_desktop_mode"
+    private const val KEY_LAST_UPDATE_CHECK = "last_update_check_time"
+    private const val KEY_LAST_NOTIFIED_UPDATE_CODE = "last_notified_update_code"
+    private const val KEY_CACHED_UPDATE_JSON = "cached_update_json"
     private const val AVATAR_FILE_NAME = "custom_avatar.png"
 
     private lateinit var prefs: SharedPreferences
@@ -182,6 +185,28 @@ object AppPrefs {
         get() = prefs.getBoolean(KEY_DESKTOP_MODE, false)
         set(value) {
             prefs.edit().putBoolean(KEY_DESKTOP_MODE, value).apply()
+        }
+
+    var lastUpdateCheckTime: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, value).apply()
+        }
+
+    var lastNotifiedUpdateVersionCode: Int
+        get() = prefs.getInt(KEY_LAST_NOTIFIED_UPDATE_CODE, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_LAST_NOTIFIED_UPDATE_CODE, value).apply()
+        }
+
+    var cachedUpdateJson: String?
+        get() = prefs.getString(KEY_CACHED_UPDATE_JSON, null)
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove(KEY_CACHED_UPDATE_JSON).apply()
+            } else {
+                prefs.edit().putString(KEY_CACHED_UPDATE_JSON, value).apply()
+            }
         }
 
     fun effectiveCompactCssEnabled(): Boolean = isCompactCssEnabled && !isSafeModeEnabled

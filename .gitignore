@@ -13,6 +13,7 @@ captures/
 # Local config & secrets
 local.properties
 *.jks
+!app/signing/cordbubble-debug.jks
 *.keystore
 *.p12
 .env

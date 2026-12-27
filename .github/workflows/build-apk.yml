@@ -40,36 +40,60 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      - name: Compute version metadata
+        run: |
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$((100 + RUN_NUM))
+          VERSION_NAME="2.5.${RUN_NUM}"
+          COMMIT_SHORT="$(echo "${GITHUB_SHA}" | cut -c1-7)"
+          APK_NAME="CordBubble-v${VERSION_NAME}.apk"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "COMMIT_SHORT=${COMMIT_SHORT}" >> "$GITHUB_ENV"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+          echo "Computed v${VERSION_NAME} (code ${VERSION_CODE}, commit ${COMMIT_SHORT}) -> ${APK_NAME}"
+
       - name: Build Debug APK
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          APP_VERSION_NAME: ${{ env.VERSION_NAME }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           gradle assembleDebug --stacktrace --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/CordBubble-debug.apk
-          ls -lh app/build/outputs/apk/debug/CordBubble-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/${APK_NAME}"
+          ls -lh "app/build/outputs/apk/debug/${APK_NAME}"
+
+      - name: Verify APK signing key consistency
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --print-certs "app/build/outputs/apk/debug/${APK_NAME}" | grep -E "Signer #1 certificate (DN|SHA-256)"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CordBubble-debug
-          path: app/build/outputs/apk/debug/CordBubble-debug.apk
+          name: CordBubble-v${{ env.VERSION_NAME }}
+          path: app/build/outputs/apk/debug/${{ env.APK_NAME }}
           retention-days: 30
 
-      - name: Update latest release tag
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f latest HEAD
-          git push -f origin latest
-
-      - name: Publish APK to GitHub Release (latest)
+      - name: Publish versioned GitHub Release (latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: CordBubble (Latest APK)
+          tag_name: v${{ env.VERSION_NAME }}
+          target_commitish: ${{ github.sha }}
+          name: CordBubble v${{ env.VERSION_NAME }}
           body: |
-            Bản dựng mới nhất của **CordBubble** (Android 9 – Android 15).
-            - Commit: `${{ github.sha }}`
-            - Tải trực tiếp: `CordBubble-debug.apk`
-            - Đã ký sẵn bằng debug keystore, cài trực tiếp trên thiết bị Android.
+            ## CordBubble v${{ env.VERSION_NAME }}
+
+            versionCode: ${{ env.VERSION_CODE }}
+            versionName: ${{ env.VERSION_NAME }}
+            commit: `${{ env.COMMIT_SHORT }}`
+
+            Bản cài đặt mới của **CordBubble** (Android 9 – Android 15), đã ký bằng khóa cố định để **cài đè giữ nguyên toàn bộ tài khoản Discord, kênh ghim và tùy chỉnh**.
+
+            - Tải trực tiếp: `${{ env.APK_NAME }}`
+            - Hỗ trợ tự kiểm tra và tải bản cập nhật ngay trong ứng dụng.
+          draft: false
           prerelease: false
           make_latest: "true"
-          files: app/build/outputs/apk/debug/CordBubble-debug.apk
+          files: app/build/outputs/apk/debug/${{ env.APK_NAME }}

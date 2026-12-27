@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -14,10 +15,18 @@ import com.cordbubble.app.R
 import com.cordbubble.app.compat.InsetUtils
 import com.cordbubble.app.compat.OemCompatibilityHelper
 import com.cordbubble.app.config.AppPrefs
+import com.cordbubble.app.core.update.AppUpdateManager
 import com.cordbubble.app.databinding.ActivityOnboardingBinding
 import com.cordbubble.app.databinding.ItemPermissionCheckBinding
 import com.cordbubble.app.service.BubbleOverlayService
 import com.cordbubble.app.web.DiscordWebEngine
+import java.io.File
+
+class OnboardingActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityOnboardingBinding
+    private var availableUpdate: AppUpdateManager.UpdateInfo? = null
+    private var pendingInstallApk: File? = null
 
 class OnboardingActivity : AppCompatActivity() {
 
@@ -63,11 +72,115 @@ class OnboardingActivity : AppCompatActivity() {
         binding.cardSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
+
+        setupUpdateBanner()
+        AppUpdateManager.checkForUpdates(this, force = false) { result ->
+            if (!isFinishing && !isDestroyed && result is AppUpdateManager.CheckResult.UpdateAvailable) {
+                showUpdateBanner(result.info)
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
         refreshUiState()
+        val cached = AppUpdateManager.getCachedUpdate()
+        if (cached != null) {
+            showUpdateBanner(cached)
+        } else if (!AppUpdateManager.isDownloadActive()) {
+            binding.updateBanner.root.visibility = View.GONE
+        }
+        val waitingApk = pendingInstallApk
+        if (waitingApk != null && waitingApk.exists() &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.canRequestPackageInstalls()
+        ) {
+            pendingInstallApk = null
+            if (!AppUpdateManager.installApk(this, waitingApk)) {
+                Toast.makeText(this, R.string.update_err_install, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun setupUpdateBanner() {
+        binding.updateBanner.btnUpdateAction.setOnClickListener {
+            val info = availableUpdate ?: return@setOnClickListener
+            val existing = AppUpdateManager.getExistingDownloadedApk(this, info)
+            if (existing != null) {
+                pendingInstallApk = existing
+                AppUpdateManager.installApk(this, existing)
+                return@setOnClickListener
+            }
+            startUpdateDownload(info)
+        }
+        binding.updateBanner.btnUpdateCancel.setOnClickListener {
+            AppUpdateManager.cancelDownload()
+        }
+    }
+
+    private fun showUpdateBanner(info: AppUpdateManager.UpdateInfo) {
+        availableUpdate = info
+        val banner = binding.updateBanner
+        banner.root.visibility = View.VISIBLE
+        banner.tvUpdateTitle.text = getString(R.string.update_banner_title, info.versionName)
+        banner.tvUpdateDesc.text = if (info.sizeBytes > 0L) {
+            val mb = info.sizeBytes / (1024.0 * 1024.0)
+            "${getString(R.string.update_banner_desc)} (${getString(R.string.update_size_format, mb)})"
+        } else {
+            getString(R.string.update_banner_desc)
+        }
+        val readyFile = AppUpdateManager.getExistingDownloadedApk(this, info)
+        banner.btnUpdateAction.text = getString(
+            if (readyFile != null) R.string.btn_install_update_now else R.string.btn_download_update
+        )
+        if (!AppUpdateManager.isDownloadActive()) {
+            banner.updateActionRow.visibility = View.VISIBLE
+            banner.updateProgressRow.visibility = View.GONE
+        }
+    }
+
+    private fun startUpdateDownload(info: AppUpdateManager.UpdateInfo) {
+        val banner = binding.updateBanner
+        banner.updateActionRow.visibility = View.GONE
+        banner.updateProgressRow.visibility = View.VISIBLE
+        banner.updateProgressBar.isIndeterminate = true
+        banner.tvUpdateProgressText.text = getString(R.string.update_downloading_wait)
+
+        AppUpdateManager.downloadApk(
+            context = this,
+            info = info,
+            onProgress = { pct, _, _ ->
+                if (isFinishing || isDestroyed) return@downloadApk
+                if (pct >= 0) {
+                    banner.updateProgressBar.isIndeterminate = false
+                    banner.updateProgressBar.progress = pct
+                    banner.tvUpdateProgressText.text = getString(R.string.update_downloading_percent, pct)
+                }
+            },
+            onComplete = { apkFile ->
+                if (isFinishing || isDestroyed) return@downloadApk
+                banner.updateProgressRow.visibility = View.GONE
+                banner.updateActionRow.visibility = View.VISIBLE
+                banner.btnUpdateAction.text = getString(R.string.btn_install_update_now)
+                pendingInstallApk = apkFile
+                Toast.makeText(this, R.string.update_download_ready, Toast.LENGTH_SHORT).show()
+                if (!AppUpdateManager.installApk(this, apkFile)) {
+                    // Waiting for user to grant install permission if needed
+                }
+            },
+            onError = { msg ->
+                if (isFinishing || isDestroyed) return@downloadApk
+                banner.updateProgressRow.visibility = View.GONE
+                banner.updateActionRow.visibility = View.VISIBLE
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            },
+            onCancelled = {
+                if (isFinishing || isDestroyed) return@downloadApk
+                banner.updateProgressRow.visibility = View.GONE
+                banner.updateActionRow.visibility = View.VISIBLE
+                Toast.makeText(this, R.string.update_download_cancelled, Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     private fun onToggleBubbleClicked() {
