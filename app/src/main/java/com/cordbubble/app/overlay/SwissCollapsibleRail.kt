@@ -55,7 +55,7 @@ class SwissCollapsibleRail @JvmOverloads constructor(
     private val widthHolder = FloatValueHolder(collapsedWidthPx.toFloat())
     private val widthSpring = SpringAnimation(widthHolder).apply {
         spring = SpringForce().apply {
-            stiffness = SpringForce.STIFFNESS_MEDIUM_LOW
+            stiffness = 400f
             dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
         }
         addUpdateListener { _, value, _ ->
