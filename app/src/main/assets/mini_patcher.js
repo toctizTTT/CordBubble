@@ -1428,6 +1428,7 @@
                             ? ("https://cdn.discordapp.com/avatars/" + msg.author.id + "/" + msg.author.avatar + ".png?size=64")
                             : "";
                         if (isBubbleCollapsed || !viewingThisChannel) {
+                            if (window.__cbNoteRealMsgNotif) window.__cbNoteRealMsgNotif();
                             ctx.postToNative({
                                 type: "incoming_message_notification",
                                 source: "flux",
@@ -1630,6 +1631,9 @@
         return {
             coreBooted: true,
             bootErrors: window.__FLOATCORD_BOOT_ERRORS__ || [],
+            notifPolyfillReady: !!(window.Notification && window.Notification.permission === "granted"),
+            fluxReady: !!fluxSubscribed,
+            domObserverReady: !!(window.__cbIsDomObserverReady && window.__cbIsDomObserverReady()),
             realtimeMode: fluxSubscribed ? "flux" : ((window.__cbIsDomObserverReady && window.__cbIsDomObserverReady()) ? "dom_observer" : "none"),
             schemaVersion: diagnostics.schemaVersion,
             otaRulesVersion: diagnostics.otaRulesVersion,

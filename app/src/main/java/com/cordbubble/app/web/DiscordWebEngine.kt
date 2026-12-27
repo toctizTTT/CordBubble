@@ -174,7 +174,7 @@ class DiscordWebEngine(
                         if (!isHibernated && view === webView && !isPageCurrentlyLoading) {
                             verifyAndHealCore(view, url)
                         }
-                    }, 1_200L)
+                    }, 1_500L)
                     applyCoreBootConfigNow()
                     applyCompactCssNow()
                     applyDynamicUiCssNow()
@@ -345,7 +345,7 @@ class DiscordWebEngine(
         lastIsBubbleCollapsed = collapsed
         if (isHibernated) return
         webView.evaluateJavascript(
-            "window.__FloatCordCore && window.__FloatCordCore.setBubbleCollapsed && window.__FloatCordCore.setBubbleCollapsed($collapsed); window.__cbSetBubbleCollapsed && window.__cbSetBubbleCollapsed($collapsed);",
+            "window.__FloatCordCore && window.__FloatCordCore.setBubbleCollapsed && window.__FloatCordCore.setBubbleCollapsed($collapsed); window.__setBubbleCollapsed && window.__setBubbleCollapsed($collapsed); window.__cbSetBubbleCollapsed && window.__cbSetBubbleCollapsed($collapsed);",
             null
         )
     }

@@ -300,40 +300,60 @@ class SettingsActivity : AppCompatActivity(), CordBubbleApp.StyleChangeListener 
                 .show()
             return
         }
-        CordBubbleApp.instance.requestWebViewVerify { raw ->
-            if (isFinishing || isDestroyed) return@requestWebViewVerify
-            val msg = try {
-                val obj = org.json.JSONObject(raw)
-                val err = obj.optString("error", "")
-                if (err.isNotBlank()) {
-                    err
-                } else {
-                    val heap = obj.optInt("jsHeapMb", -1)
-                    if (heap >= 0) {
-                        lastVerifiedJsHeapMb = heap
-                        renderLiveRamCard()
+        CordBubbleApp.instance.requestCoreDiagnostics { diagRaw ->
+            CordBubbleApp.instance.requestWebViewVerify { raw ->
+                if (isFinishing || isDestroyed) return@requestWebViewVerify
+                val msg = try {
+                    val dObj = try { if (diagRaw.isNotBlank()) org.json.JSONObject(diagRaw) else org.json.JSONObject() } catch (_: Exception) { org.json.JSONObject() }
+                    val obj = org.json.JSONObject(raw)
+                    val err = obj.optString("error", "")
+                    if (err.isNotBlank()) {
+                        err
+                    } else {
+                        val heap = obj.optInt("jsHeapMb", -1)
+                        if (heap >= 0) {
+                            lastVerifiedJsHeapMb = heap
+                            renderLiveRamCard()
+                        }
+                        val layers = mutableListOf<String>()
+                        if (dObj.optBoolean("notifPolyfillReady")) layers.add("Notification Polyfill")
+                        if (dObj.optBoolean("fluxReady")) layers.add("FluxDispatcher")
+                        if (dObj.optBoolean("domObserverReady")) layers.add("Theo dõi DOM")
+                        val layersText = if (layers.isEmpty()) "Chưa sẵn sàng" else layers.joinToString(" / ")
+                        val brEvents = dObj.optInt("bridgeEventsReceived", CordBubbleApp.instance.bridgeEventsReceived)
+                        val lastSrc = dObj.optString("lastNotifSource", CordBubbleApp.instance.lastNotifSource)
+                        val lastTs = dObj.optLong("lastNotifTimeMs", CordBubbleApp.instance.lastNotifTimeMs)
+                        val lastNotifLine = if (lastTs > 0L) {
+                            val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(lastTs))
+                            "$fmt (${lastSrc.ifBlank { "unknown" }})"
+                        } else "Chưa nhận tin nào"
+
+                        buildString {
+                            appendLine("Trạng thái bắt tin: $layersText")
+                            appendLine("Sự kiện cầu nối đã nhận: $brEvents")
+                            appendLine("Tin thật gần nhất: $lastNotifLine")
+                            appendLine()
+                            appendLine("Ảnh nền: ${if (obj.optBoolean("wallEnabled")) "Bật" else "Tắt"} (${obj.optString("wallFetchStatus", "none")}, ${obj.optInt("wallBytes", 0)} byte)")
+                            appendLine("Bị lớp con che nền: ${if (obj.optBoolean("blockedWallByChild")) "CÓ (LỖI)" else "Không"}")
+                            appendLine("Họa tiết: ${obj.optString("pattern", "NONE")}")
+                            appendLine("Biến --background-base-lower: ${obj.optString("bgBaseLowerVar", "-")}")
+                            appendLine("Biến --background-primary: ${obj.optString("bgPrimaryVar", "-")}")
+                            appendLine("Nền chat_: ${obj.optJSONObject("chat")?.optString("bgColor", "-") ?: "-"}")
+                            appendLine("Nền messagesWrapper_: ${obj.optJSONObject("messagesWrapper")?.optString("bgColor", "-") ?: "-"}")
+                            appendLine("Nền scroller_: ${obj.optJSONObject("scroller")?.optString("bgColor", "-") ?: "-"}")
+                            if (heap >= 0) appendLine("JS Heap trang Discord: $heap MB")
+                            append("Phông chữ tin nhắn: ${obj.optString("fontFamily", "-").take(40)}")
+                        }
                     }
-                    buildString {
-                        appendLine("Ảnh nền: ${if (obj.optBoolean("wallEnabled")) "Bật" else "Tắt"} (${obj.optString("wallFetchStatus", "none")}, ${obj.optInt("wallBytes", 0)} byte)")
-                        appendLine("Bị lớp con che nền: ${if (obj.optBoolean("blockedWallByChild")) "CÓ (LỖI)" else "Không"}")
-                        appendLine("Họa tiết: ${obj.optString("pattern", "NONE")}")
-                        appendLine("Biến --background-base-lower: ${obj.optString("bgBaseLowerVar", "-")}")
-                        appendLine("Biến --background-primary: ${obj.optString("bgPrimaryVar", "-")}")
-                        appendLine("Nền chat_: ${obj.optJSONObject("chat")?.optString("bgColor", "-") ?: "-"}")
-                        appendLine("Nền messagesWrapper_: ${obj.optJSONObject("messagesWrapper")?.optString("bgColor", "-") ?: "-"}")
-                        appendLine("Nền scroller_: ${obj.optJSONObject("scroller")?.optString("bgColor", "-") ?: "-"}")
-                        if (heap >= 0) appendLine("JS Heap trang Discord: $heap MB")
-                        append("Phông chữ tin nhắn: ${obj.optString("fontFamily", "-").take(40)}")
-                    }
+                } catch (_: Exception) {
+                    raw.ifBlank { getString(R.string.diag_not_running) }
                 }
-            } catch (_: Exception) {
-                raw.ifBlank { getString(R.string.diag_not_running) }
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.verify_dialog_title)
+                    .setMessage(msg)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
             }
-            AlertDialog.Builder(this)
-                .setTitle(R.string.verify_dialog_title)
-                .setMessage(msg)
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
         }
     }
 

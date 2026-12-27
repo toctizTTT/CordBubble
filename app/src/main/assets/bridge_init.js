@@ -25,6 +25,8 @@
     var lastUnreadSig = "";
     var lastUnreadCount = -1;
     var lastBadgeTotal = -1;
+    var lastRealMsgNotifMs = 0;
+    var titleBadgeTimer = null;
     var isFrozen = false;
     var isBubbleCollapsed = true;
     var appBootReady = false;
@@ -101,27 +103,47 @@
         }
     }
 
-    // 1. Keep page logically visible so Discord Web sockets & notifications stay live
+    // 1. Dynamic visibilityState & hasFocus — stays "visible" while booting or panel open,
+    //    flips to "hidden" + blur when appBootReady && isBubbleCollapsed so Discord fires real Notifications!
+    function shouldReportHiddenToDiscord() {
+        return !!(appBootReady && isBubbleCollapsed);
+    }
     try {
         Object.defineProperty(document, "visibilityState", {
             configurable: true,
-            get: function () { return "visible"; }
+            get: function () { return shouldReportHiddenToDiscord() ? "hidden" : "visible"; }
         });
         Object.defineProperty(document, "hidden", {
             configurable: true,
-            get: function () { return false; }
+            get: function () { return shouldReportHiddenToDiscord(); }
         });
         Object.defineProperty(document, "webkitVisibilityState", {
             configurable: true,
-            get: function () { return "visible"; }
+            get: function () { return shouldReportHiddenToDiscord() ? "hidden" : "visible"; }
         });
         Object.defineProperty(document, "webkitHidden", {
             configurable: true,
-            get: function () { return false; }
+            get: function () { return shouldReportHiddenToDiscord(); }
         });
+        document.hasFocus = function () {
+            return !shouldReportHiddenToDiscord();
+        };
     } catch (_err) {
         // Ignore on engines that lock these descriptors
     }
+    function notifyDiscordFocusState() {
+        try {
+            document.dispatchEvent(new Event("visibilitychange"));
+            window.dispatchEvent(new Event(shouldReportHiddenToDiscord() ? "blur" : "focus"));
+        } catch (_e) {}
+    }
+    window.__cbNoteRealMsgNotif = function () {
+        lastRealMsgNotifMs = Date.now();
+        if (titleBadgeTimer) {
+            clearTimeout(titleBadgeTimer);
+            titleBadgeTimer = null;
+        }
+    };
 
     // 2. Freeze style + video/audio pause + rAF throttling when overlay panel is hidden
     function ensureFreezeStyle() {
@@ -240,6 +262,7 @@
             if (typeof self.onshow === "function") {
                 try { self.onshow(new Event("show")); } catch (_e) {}
             }
+            window.__cbNoteRealMsgNotif();
             var cleanSender = cleanTitleForTab(self.title);
             postToNative({
                 type: "incoming_message_notification",
@@ -336,15 +359,29 @@
                 title: t
             });
         }
+        function scheduleTitleBadgeFallback(unreadCnt, deltaText) {
+            if (titleBadgeTimer) clearTimeout(titleBadgeTimer);
+            var scheduledAt = Date.now();
+            titleBadgeTimer = setTimeout(function () {
+                titleBadgeTimer = null;
+                if (!isBubbleCollapsed) return;
+                // Only fire if Layer 1 (web_notification) & Layer 2 (flux) didn't fire in the last 800ms
+                if (lastRealMsgNotifMs >= scheduledAt - 100 && (Date.now() - lastRealMsgNotifMs) < 950) return;
+                postToNative({
+                    type: "incoming_message_notification",
+                    source: "title_badge",
+                    title: "Tin nhắn Discord mới",
+                    authorName: "Tin nhắn Discord mới",
+                    body: deltaText || "Bạn có tin nhắn chưa đọc mới",
+                    content: deltaText || "Bạn có tin nhắn chưa đọc mới",
+                    unreadCount: unreadCnt,
+                    path: "/channels/@me",
+                    isMention: true
+                });
+            }, 800);
+        }
         if (isBubbleCollapsed && lastUnreadCount >= 0 && count > lastUnreadCount) {
-            postToNative({
-                type: "incoming_message_notification",
-                source: "dom_observer",
-                authorName: "Discord",
-                content: "Bạn có " + count + " tin nhắn chưa đọc mới",
-                path: location.pathname || "/channels/@me",
-                isMention: true
-            });
+            scheduleTitleBadgeFallback(count, "Bạn có " + count + " tin nhắn chưa đọc mới");
         }
         lastUnreadCount = count;
         // Also scan DM sidebar number badges when collapsed (covers messages in other DMs/servers!)
@@ -357,14 +394,7 @@
                     if (!isNaN(n) && n > 0) badgeSum += n;
                 }
                 if (lastBadgeTotal >= 0 && badgeSum > lastBadgeTotal) {
-                    postToNative({
-                        type: "incoming_message_notification",
-                        source: "dom_observer",
-                        authorName: "Discord",
-                        content: "Có tin nhắn mới (" + (badgeSum - lastBadgeTotal) + ")",
-                        path: "/channels/@me",
-                        isMention: true
-                    });
+                    scheduleTitleBadgeFallback(badgeSum, "Bạn có tin nhắn chưa đọc mới (" + (badgeSum - lastBadgeTotal) + ")");
                 }
                 lastBadgeTotal = badgeSum;
             } catch (_eB) {}
@@ -480,7 +510,9 @@
             seedLastSeenMessage();
             attachDomMessageObserver();
         }
+        notifyDiscordFocusState();
     };
+    window.__setBubbleCollapsed = window.__cbSetBubbleCollapsed;
     window.__cbIsDomObserverReady = function () {
         return !!domMsgObserver;
     };

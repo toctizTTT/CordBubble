@@ -334,10 +334,11 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
             val colorWarn = android.graphics.Color.parseColor("#F59E0B")
             when {
                 safeMode -> {
-                    tvStatus.text = getString(R.string.plugins_status_safe)
-                    tvStatus.setTextColor(colorSafe)
-                    tvProof.text = "Đang tạm dừng do Chế độ an toàn"
-                    tvProof.setTextColor(colorSafe)
+                    tvStatus.text = getString(R.string.plugins_stat_pending_chat)
+                    tvStatus.setTextColor(colorOff)
+                    tvProof.visibility = View.VISIBLE
+                    tvProof.text = getString(R.string.plugins_banner_safe_mode)
+                    tvProof.setTextColor(colorOff)
                 }
                 !enabled -> {
                     tvStatus.text = getString(R.string.plugins_status_off)
