@@ -110,14 +110,13 @@ data class DiscordUiConfig(
             ).append('\n')
         }
 
-        // 2. Focus chat only (hide guild rail, channel list, member list)
+        // 2. Focus chat only (hide guild rail, channel list, member list — never modals)
         if (focusChatOnly) {
             sb.append(
                 """
                 nav[class*="guilds_"], [class*="guilds_"],
                 div[class*="sidebar_"], aside[class*="sidebar_"],
-                div[class*="membersWrap_"], aside[class*="membersWrap_"],
-                [class*="members_"] {
+                div[class*="membersWrap_"], aside[class*="membersWrap_"] {
                     display: none !important;
                     width: 0 !important;
                     min-width: 0 !important;
@@ -207,13 +206,15 @@ data class DiscordUiConfig(
             ).append('\n')
         }
 
-        // 7. Compact media / embeds height
+        // 7. Compact media / embeds height (scoped to message scroller so lightbox zoom stays full-size!)
         if (compactMediaEmbeds) {
             sb.append(
                 """
-                [class*="imageWrapper_"], [class*="mediaAttachmentsContainer_"] img,
-                [class*="mediaAttachmentsContainer_"] video,
-                [class*="embedMedia_"], [class*="embedImage_"] {
+                [class*="messagesWrapper_"] [class*="imageWrapper_"],
+                [class*="messagesWrapper_"] [class*="mediaAttachmentsContainer_"] img,
+                [class*="messagesWrapper_"] [class*="mediaAttachmentsContainer_"] video,
+                [class*="messagesWrapper_"] [class*="embedMedia_"],
+                [class*="messagesWrapper_"] [class*="embedImage_"] {
                     max-height: 220px !important;
                     width: auto !important;
                     object-fit: contain !important;

@@ -37,6 +37,7 @@ class ShapedBubbleContainer @JvmOverloads constructor(
     private var shadowActive: Boolean = true
     private var avatarBitmap: Bitmap? = null
     private var cachedAvatarPath: String? = null
+    private var lastShaderSig: Long = Long.MIN_VALUE
     private val brandIcon: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_bubble_brand)?.mutate()
 
     private val clipPath = Path()
@@ -68,7 +69,11 @@ class ShapedBubbleContainer @JvmOverloads constructor(
         config = newConfig.clamped()
         if (config.customAvatarPath != cachedAvatarPath) {
             cachedAvatarPath = config.customAvatarPath
+            val oldBmp = avatarBitmap
             avatarBitmap = AppPrefs.loadCustomAvatarBitmap(cachedAvatarPath)
+            if (oldBmp != null && oldBmp !== avatarBitmap && !oldBmp.isRecycled) {
+                oldBmp.recycle()
+            }
         }
         rebuildPaths(width, height)
         invalidate()
@@ -112,15 +117,21 @@ class ShapedBubbleContainer @JvmOverloads constructor(
 
         fillPaint.color = config.bubbleFillColor
         borderPaint.strokeWidth = borderPx
-        borderPaint.shader = LinearGradient(
-            borderRect.left,
-            borderRect.top,
-            borderRect.right,
-            borderRect.bottom,
-            config.borderColorStart,
-            config.borderColorEnd,
-            Shader.TileMode.CLAMP
-        )
+        val shaderSig = (w.toLong() shl 40) xor (h.toLong() shl 24) xor
+            (config.borderColorStart.toLong() shl 4) xor config.borderColorEnd.toLong() xor
+            (if (drawShadow) 1L else 0L)
+        if (shaderSig != lastShaderSig) {
+            lastShaderSig = shaderSig
+            borderPaint.shader = LinearGradient(
+                borderRect.left,
+                borderRect.top,
+                borderRect.right,
+                borderRect.bottom,
+                config.borderColorStart,
+                config.borderColorEnd,
+                Shader.TileMode.CLAMP
+            )
+        }
     }
 
     private fun buildShapePath(target: Path, bounds: RectF, shape: BubbleShape) {

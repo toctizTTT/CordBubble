@@ -18,6 +18,8 @@ class DismissTargetView @JvmOverloads constructor(
 
     private var isHot: Boolean = false
     private val closeIcon: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_close)?.mutate()
+    private val idleCircleColor: Int = ContextCompat.getColor(context, R.color.dismiss_circle_idle)
+    private val hotCircleColor: Int = ContextCompat.getColor(context, R.color.dismiss_circle_hot)
 
     private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -44,10 +46,7 @@ class DismissTargetView @JvmOverloads constructor(
         val cx = width / 2f
         val cy = height / 2f
         val radius = (minOf(width, height) / 2f) - (strokePaint.strokeWidth * 1.5f)
-        circlePaint.color = ContextCompat.getColor(
-            context,
-            if (isHot) R.color.dismiss_circle_hot else R.color.dismiss_circle_idle
-        )
+        circlePaint.color = if (isHot) hotCircleColor else idleCircleColor
         canvas.drawCircle(cx, cy, radius, circlePaint)
         canvas.drawCircle(cx, cy, radius, strokePaint)
 

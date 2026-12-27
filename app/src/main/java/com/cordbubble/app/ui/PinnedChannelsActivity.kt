@@ -14,7 +14,6 @@ import com.cordbubble.app.core.prefs.PinnedChannel
 import com.cordbubble.app.core.prefs.PinnedChannelStore
 import com.cordbubble.app.databinding.ActivityPinnedChannelsBinding
 import com.cordbubble.app.databinding.ItemPinnedChannelBinding
-import com.cordbubble.app.service.BubbleOverlayService
 
 class PinnedChannelsActivity : AppCompatActivity() {
 
@@ -117,6 +116,5 @@ class PinnedChannelsActivity : AppCompatActivity() {
     private fun notifyOverlayAndRender() {
         renderList()
         CordBubbleApp.instance.notifyStyleChanged()
-        BubbleOverlayService.reloadStyle(this)
     }
 }

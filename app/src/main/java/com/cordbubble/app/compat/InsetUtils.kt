@@ -24,7 +24,9 @@ object InsetUtils {
         val topBaseTop = topView?.paddingTop ?: 0
         val topBaseLeft = topView?.paddingLeft ?: 0
         val topBaseRight = topView?.paddingRight ?: 0
+        val topBaseBottom = topView?.paddingBottom ?: 0
 
+        val bottomBaseTop = bottomView?.paddingTop ?: 0
         val bottomBaseBottom = bottomView?.paddingBottom ?: 0
         val bottomBaseLeft = bottomView?.paddingLeft ?: 0
         val bottomBaseRight = bottomView?.paddingRight ?: 0
@@ -39,12 +41,12 @@ object InsetUtils {
                 0
             }
 
-            if (topView != null) {
+            if (topView != null && bottomView !== topView) {
                 topView.setPadding(
                     topBaseLeft + sysBars.left,
                     topBaseTop + sysBars.top,
                     topBaseRight + sysBars.right,
-                    topView.paddingBottom
+                    topBaseBottom
                 )
             }
 
@@ -60,7 +62,7 @@ object InsetUtils {
                 } else {
                     bottomView.setPadding(
                         bottomBaseLeft + sysBars.left,
-                        bottomView.paddingTop,
+                        bottomBaseTop,
                         bottomBaseRight + sysBars.right,
                         bottomBaseBottom + targetBottom
                     )

@@ -21,7 +21,6 @@ import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.config.BubbleStyleConfig
 import com.cordbubble.app.overlay.engine.ShapedBubbleContainer
 import kotlin.math.abs
-import kotlin.math.hypot
 
 class BubblePhysicsController(
     private val context: Context,
@@ -52,6 +51,11 @@ class BubblePhysicsController(
     private var wasInsideDismiss = false
     private var isTucked = false
     private var dockedOnLeft = false
+
+    // Pre-computed per-drag constants to keep ACTION_MOVE 0-allocation at 120Hz
+    private var dragDismissCx = 0
+    private var dragDismissCy = 0
+    private var dragMagnetRadiusSq = 0L
 
     private val springHolderX = FloatValueHolder(0f)
     private val springHolderY = FloatValueHolder(0f)
@@ -204,7 +208,8 @@ class BubblePhysicsController(
     }
 
     fun destroy() {
-        mainHandler.removeCallbacks(idleTuckAndDimRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
+        bubbleView.animate().cancel()
         cancelSprings()
         velocityTracker?.recycle()
         velocityTracker = null
@@ -232,6 +237,13 @@ class BubblePhysicsController(
                 isDragging = false
                 wasInsideDismiss = false
 
+                // Cache bounds & dismiss geometry once per gesture (0 IPC / 0 allocs in ACTION_MOVE)
+                val bounds = OemCompatibilityHelper.getSafeScreenBounds(context)
+                val magnetR = OemCompatibilityHelper.dpToPx(context, 78)
+                dragDismissCx = bounds.totalWidth / 2
+                dragDismissCy = bounds.safeBottom - magnetR
+                dragMagnetRadiusSq = magnetR.toLong() * magnetR.toLong()
+
                 velocityTracker?.recycle()
                 velocityTracker = VelocityTracker.obtain()
                 velocityTracker?.addMovement(event)
@@ -250,33 +262,28 @@ class BubblePhysicsController(
                 }
 
                 if (isDragging) {
-                    val bounds = OemCompatibilityHelper.getSafeScreenBounds(context)
                     val size = bubbleParams.width
                     val rawX = (startParamX + dx).toInt()
                     val rawY = (startParamY + dy).toInt()
 
-                    val dismissCx = bounds.totalWidth / 2
-                    val dismissCy = bounds.safeBottom - OemCompatibilityHelper.dpToPx(context, 78)
-                    val bubbleCx = rawX + size / 2
-                    val bubbleCy = rawY + size / 2
-                    val dist = hypot((bubbleCx - dismissCx).toDouble(), (bubbleCy - dismissCy).toDouble())
-                    val magnetRadius = OemCompatibilityHelper.dpToPx(context, 78).toDouble()
-                    val insideDismiss = dist <= magnetRadius
+                    val diffX = (rawX + size / 2 - dragDismissCx).toLong()
+                    val diffY = (rawY + size / 2 - dragDismissCy).toLong()
+                    val insideDismiss = (diffX * diffX + diffY * diffY) <= dragMagnetRadiusSq
 
                     if (insideDismiss) {
                         if (!wasInsideDismiss) {
                             wasInsideDismiss = true
                             vibrateTick()
                         }
-                        bubbleParams.x = dismissCx - size / 2
-                        bubbleParams.y = dismissCy - size / 2
+                        bubbleParams.x = dragDismissCx - size / 2
+                        bubbleParams.y = dragDismissCy - size / 2
                     } else {
                         wasInsideDismiss = false
                         bubbleParams.x = rawX
                         bubbleParams.y = rawY
                     }
                     safeUpdateLayout()
-                    callbacks.onDragMoved(insideDismiss, dismissCx, dismissCy)
+                    callbacks.onDragMoved(insideDismiss, dragDismissCx, dragDismissCy)
                 }
                 return true
             }
