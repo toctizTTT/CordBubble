@@ -4,11 +4,10 @@
     android:layout_height="28dp"
     android:layout_marginEnd="6dp"
     android:background="@drawable/bg_chip"
-    android:backgroundTint="#2F3136"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="9dp"
-    android:paddingEnd="6dp">
+    android:paddingStart="10dp"
+    android:paddingEnd="4dp">
 
     <ImageView
         android:id="@+id/ivTabPin"
@@ -24,9 +23,9 @@
         android:id="@+id/tabDot"
         android:layout_width="6dp"
         android:layout_height="6dp"
-        android:layout_marginEnd="4dp"
+        android:layout_marginEnd="5dp"
         android:background="@drawable/bg_status_dot"
-        android:backgroundTint="@color/badge_red"
+        android:backgroundTint="@color/swiss_red"
         android:visibility="gone" />
 
     <TextView
@@ -42,12 +41,12 @@
 
     <ImageButton
         android:id="@+id/btnCloseTab"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
         android:layout_marginStart="2dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/cd_close_tab"
-        android:padding="5dp"
+        android:padding="6dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_close"
         android:tint="@color/overlay_text_muted"

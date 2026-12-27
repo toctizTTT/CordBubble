@@ -1,17 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Surfaces (Dark) -->
-    <color name="bg_screen">#0F1117</color>
-    <color name="bg_card">#1A1D26</color>
-    <color name="bg_card_elevated">#232734</color>
-    <color name="bg_chip">#262B38</color>
-    <color name="bg_chip_active">#30386B</color>
-    <color name="bg_divider">#2D3342</color>
-    <color name="bg_preview_stage">#141824</color>
+    <color name="bg_canvas">#0A0A0A</color>
+    <color name="bg_surface">#141414</color>
+    <color name="border_subtle">#262626</color>
+    <color name="accent_primary">#FFFFFF</color>
+    <color name="swiss_red">#E53935</color>
 
-    <!-- Text (Dark) -->
-    <color name="text_primary">#F3F4F6</color>
-    <color name="text_secondary">#CBD5E1</color>
-    <color name="text_muted">#94A3B8</color>
-    <color name="text_on_brand">#FFFFFF</color>
+    <color name="bg_screen">#0A0A0A</color>
+    <color name="bg_card">#141414</color>
+    <color name="bg_card_elevated">#111111</color>
+    <color name="bg_chip">#1C1C1E</color>
+    <color name="bg_chip_active">#FFFFFF</color>
+    <color name="bg_divider">#262626</color>
+    <color name="bg_preview_stage">#111111</color>
+
+    <color name="text_primary">#FAFAFA</color>
+    <color name="text_secondary">#A1A1AA</color>
+    <color name="text_muted">#8E8E93</color>
+    <color name="text_section">#8E8E93</color>
+    <color name="text_on_brand">#0A0A0A</color>
 </resources>

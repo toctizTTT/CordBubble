@@ -59,9 +59,15 @@ class DiscordWebEngine(
     private var isHidden: Boolean = false
     private var isHibernated: Boolean = false
     private var isOnLoginRoute: Boolean = false
+    private var isPageCurrentlyLoading: Boolean = false
     private val hibernateRunnable = Runnable { performHibernatePause() }
-    private val sessionExpiredHintRunnable = Runnable {
-        if (isOnLoginRoute) {
+    private val sessionExpiredHintRunnable: Runnable = object : Runnable {
+        override fun run() {
+            if (!isOnLoginRoute) return
+            if (isPageCurrentlyLoading) {
+                mainHandler.postDelayed(this, 1500L)
+                return
+            }
             listener.onSessionExpiredHint(true)
         }
     }
@@ -105,6 +111,7 @@ class DiscordWebEngine(
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                isPageCurrentlyLoading = true
                 listener.onPageLoading(true)
                 if (url != null && isDiscordOrigin(url)) {
                     injectBridgeFallback(view)
@@ -113,6 +120,7 @@ class DiscordWebEngine(
 
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
+                isPageCurrentlyLoading = false
                 listener.onPageLoading(false)
                 if (url != null && isDiscordOrigin(url)) {
                     injectBridgeFallback(view)
@@ -284,6 +292,7 @@ class DiscordWebEngine(
     }
 
     fun reload() {
+        webView.settings.userAgentString = WebViewSessionHelper.buildUserAgent(themedContext)
         if (isHibernated) {
             isHibernated = false
             webView.onResume()

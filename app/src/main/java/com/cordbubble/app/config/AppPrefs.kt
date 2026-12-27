@@ -32,6 +32,7 @@ object AppPrefs {
     private const val KEY_LAST_CHANNEL_URL = "last_channel_url"
     private const val KEY_LANDSCAPE_PURE_CHAT = "landscape_pure_chat_only"
     private const val KEY_LANDSCAPE_SIDEBAR_RIGHT = "landscape_sidebar_on_right"
+    private const val KEY_DESKTOP_MODE = "discord_desktop_mode"
     private const val AVATAR_FILE_NAME = "custom_avatar.png"
 
     private lateinit var prefs: SharedPreferences
@@ -175,6 +176,12 @@ object AppPrefs {
         get() = prefs.getBoolean(KEY_LANDSCAPE_SIDEBAR_RIGHT, false)
         set(value) {
             prefs.edit().putBoolean(KEY_LANDSCAPE_SIDEBAR_RIGHT, value).apply()
+        }
+
+    var isDesktopMode: Boolean
+        get() = prefs.getBoolean(KEY_DESKTOP_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DESKTOP_MODE, value).apply()
         }
 
     fun effectiveCompactCssEnabled(): Boolean = isCompactCssEnabled && !isSafeModeEnabled

@@ -1,38 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Brand & Accent -->
-    <color name="brand_primary">#5865F2</color>
-    <color name="brand_primary_dark">#404EED</color>
-    <color name="brand_secondary">#00A884</color>
-    <color name="brand_accent_cyan">#00B8D9</color>
-    <color name="brand_danger">#ED4245</color>
-    <color name="brand_warning">#F59E0B</color>
-    <color name="brand_success">#23A55A</color>
+    <!-- Swiss Minimal Palette (Strict Flat High-Contrast) -->
+    <color name="bg_canvas">#0A0A0A</color>
+    <color name="bg_surface">#141414</color>
+    <color name="border_subtle">#262626</color>
+    <color name="accent_primary">#FFFFFF</color>
+    <color name="swiss_red">#E53935</color>
 
-    <!-- Surfaces (Light) -->
-    <color name="bg_screen">#F3F5FA</color>
-    <color name="bg_card">#FFFFFF</color>
-    <color name="bg_card_elevated">#EDF1F9</color>
-    <color name="bg_chip">#E8ECF5</color>
-    <color name="bg_chip_active">#E0E4FF</color>
-    <color name="bg_divider">#DFE4EE</color>
-    <color name="bg_preview_stage">#DCE3F2</color>
+    <!-- Semantic Aliases -->
+    <color name="brand_primary">#FFFFFF</color>
+    <color name="brand_primary_dark">#E4E4E7</color>
+    <color name="brand_secondary">#FAFAFA</color>
+    <color name="brand_accent_cyan">#A1A1AA</color>
+    <color name="brand_danger">#E53935</color>
+    <color name="brand_warning">#A1A1AA</color>
+    <color name="brand_success">#22C55E</color>
 
-    <!-- Text (Light) -->
-    <color name="text_primary">#111827</color>
-    <color name="text_secondary">#4B5563</color>
-    <color name="text_muted">#6B7280</color>
-    <color name="text_on_brand">#FFFFFF</color>
+    <!-- Surfaces -->
+    <color name="bg_screen">#0A0A0A</color>
+    <color name="bg_card">#141414</color>
+    <color name="bg_card_elevated">#111111</color>
+    <color name="bg_chip">#1C1C1E</color>
+    <color name="bg_chip_active">#FFFFFF</color>
+    <color name="bg_divider">#262626</color>
+    <color name="bg_preview_stage">#111111</color>
+
+    <!-- Typography -->
+    <color name="text_primary">#FAFAFA</color>
+    <color name="text_secondary">#A1A1AA</color>
+    <color name="text_muted">#8E8E93</color>
+    <color name="text_section">#8E8E93</color>
+    <color name="text_on_brand">#0A0A0A</color>
 
     <!-- Overlay Panel -->
-    <color name="overlay_panel_bg">#1E1F22</color>
-    <color name="overlay_header_bg">#2B2D31</color>
-    <color name="overlay_tab_bar_bg">#1A1B1E</color>
-    <color name="overlay_stroke">#3F4147</color>
-    <color name="overlay_text">#F2F3F5</color>
-    <color name="overlay_text_muted">#B5BAC1</color>
-    <color name="dismiss_circle_idle">#99111827</color>
-    <color name="dismiss_circle_hot">#E6ED4245</color>
-    <color name="badge_red">#EF4444</color>
+    <color name="overlay_panel_bg">#0A0A0A</color>
+    <color name="overlay_header_bg">#141414</color>
+    <color name="overlay_tab_bar_bg">#0F0F0F</color>
+    <color name="overlay_stroke">#262626</color>
+    <color name="overlay_text">#FAFAFA</color>
+    <color name="overlay_text_muted">#A1A1AA</color>
+    <color name="dismiss_circle_idle">#E6141414</color>
+    <color name="dismiss_circle_hot">#F2E53935</color>
+    <color name="badge_red">#E53935</color>
     <color name="white">#FFFFFF</color>
 </resources>

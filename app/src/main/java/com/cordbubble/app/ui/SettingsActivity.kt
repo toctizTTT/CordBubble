@@ -35,17 +35,33 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnBack.setOnClickListener { finish() }
         binding.tvVersionFooter.text = getString(R.string.version_format, BuildConfig.VERSION_NAME)
 
+        if (AppPrefs.isDesktopMode) {
+            binding.rbDisplayDesktop.isChecked = true
+        } else {
+            binding.rbDisplayMobile.isChecked = true
+        }
+        binding.rgDisplayMode.setOnCheckedChangeListener { _, checkedId ->
+            val wantDesktop = (checkedId == R.id.rbDisplayDesktop)
+            if (AppPrefs.isDesktopMode != wantDesktop) {
+                AppPrefs.isDesktopMode = wantDesktop
+                BubbleOverlayService.reloadWeb(this)
+                Toast.makeText(this, R.string.msg_reloaded, Toast.LENGTH_SHORT).show()
+            }
+        }
+
         when (AppPrefs.ramMode) {
             RamMode.ACTIVE -> binding.rbRamActive.isChecked = true
             RamMode.STANDBY -> binding.rbRamStandby.isChecked = true
             RamMode.HIBERNATED -> binding.rbRamHibernated.isChecked = true
         }
         binding.rgRamMode.setOnCheckedChangeListener { _, checkedId ->
-            AppPrefs.ramMode = when (checkedId) {
+            val nextMode = when (checkedId) {
                 R.id.rbRamActive -> RamMode.ACTIVE
                 R.id.rbRamHibernated -> RamMode.HIBERNATED
                 else -> RamMode.STANDBY
             }
+            AppPrefs.ramMode = nextMode
+            AppPrefs.hibernateMinutes = if (nextMode == RamMode.HIBERNATED) 5 else 0
             CordBubbleApp.instance.notifyStyleChanged()
         }
 

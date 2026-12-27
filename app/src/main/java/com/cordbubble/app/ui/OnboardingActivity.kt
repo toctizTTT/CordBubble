@@ -3,7 +3,6 @@ package com.cordbubble.app.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -109,7 +108,6 @@ class OnboardingActivity : AppCompatActivity() {
 
         bindPermissionItem(
             item = binding.itemPermOverlay,
-            iconRes = R.drawable.ic_layers,
             title = getString(R.string.perm_overlay_title),
             desc = getString(R.string.perm_overlay_desc),
             granted = hasOverlay,
@@ -121,7 +119,6 @@ class OnboardingActivity : AppCompatActivity() {
 
         bindPermissionItem(
             item = binding.itemPermNotif,
-            iconRes = R.drawable.ic_bell,
             title = getString(R.string.perm_notif_title),
             desc = getString(R.string.perm_notif_desc),
             granted = hasNotif,
@@ -135,7 +132,6 @@ class OnboardingActivity : AppCompatActivity() {
 
         bindPermissionItem(
             item = binding.itemPermBattery,
-            iconRes = R.drawable.ic_battery,
             title = getString(R.string.perm_battery_title),
             desc = getString(R.string.perm_battery_desc),
             granted = hasBattery,
@@ -147,7 +143,6 @@ class OnboardingActivity : AppCompatActivity() {
 
         bindPermissionItem(
             item = binding.itemPermOem,
-            iconRes = R.drawable.ic_autostart,
             title = getString(R.string.perm_oem_title, oem.displayName),
             desc = getString(R.string.perm_oem_desc),
             granted = false,
@@ -161,7 +156,6 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun bindPermissionItem(
         item: ItemPermissionCheckBinding,
-        iconRes: Int,
         title: String,
         desc: String,
         granted: Boolean,
@@ -170,7 +164,6 @@ class OnboardingActivity : AppCompatActivity() {
         showGuideNeutral: Boolean = false,
         onClick: () -> Unit
     ) {
-        item.ivPermIcon.setImageResource(iconRes)
         item.tvPermTitle.text = title
         item.tvPermDesc.text = desc
 
@@ -178,28 +171,24 @@ class OnboardingActivity : AppCompatActivity() {
             granted -> {
                 item.tvPermStatus.text = getString(R.string.perm_status_done)
                 item.tvPermStatus.setTextColor(ContextCompat.getColor(this, R.color.brand_success))
-                item.ivPermIcon.imageTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this, R.color.brand_success)
-                )
             }
             showGuideNeutral || optional -> {
                 item.tvPermStatus.text = getString(R.string.perm_status_optional)
-                item.tvPermStatus.setTextColor(ContextCompat.getColor(this, R.color.brand_warning))
-                item.ivPermIcon.imageTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this, R.color.brand_primary)
-                )
+                item.tvPermStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             }
             else -> {
                 item.tvPermStatus.text = getString(R.string.perm_status_missing)
-                item.tvPermStatus.setTextColor(ContextCompat.getColor(this, R.color.brand_danger))
-                item.ivPermIcon.imageTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this, R.color.brand_danger)
-                )
+                item.tvPermStatus.setTextColor(ContextCompat.getColor(this, R.color.swiss_red))
             }
         }
 
         item.btnPermAction.text = if (granted) getString(R.string.perm_status_done) else actionText
         item.btnPermAction.isEnabled = !granted
         item.btnPermAction.setOnClickListener { onClick() }
+    }
+
+    override fun onDestroy() {
+        binding.ivHeroBubble.release()
+        super.onDestroy()
     }
 }

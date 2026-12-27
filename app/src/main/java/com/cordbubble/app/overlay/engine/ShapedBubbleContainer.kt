@@ -87,6 +87,22 @@ class ShapedBubbleContainer @JvmOverloads constructor(
         invalidate()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!cachedAvatarPath.isNullOrBlank() && (avatarBitmap == null || avatarBitmap?.isRecycled == true)) {
+            avatarBitmap = AppPrefs.loadCustomAvatarBitmap(cachedAvatarPath)
+            invalidate()
+        }
+    }
+
+    fun release() {
+        val bmp = avatarBitmap
+        avatarBitmap = null
+        if (bmp != null && !bmp.isRecycled) {
+            bmp.recycle()
+        }
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         rebuildPaths(w, h)
@@ -122,15 +138,20 @@ class ShapedBubbleContainer @JvmOverloads constructor(
             (if (drawShadow) 1L else 0L)
         if (shaderSig != lastShaderSig) {
             lastShaderSig = shaderSig
-            borderPaint.shader = LinearGradient(
-                borderRect.left,
-                borderRect.top,
-                borderRect.right,
-                borderRect.bottom,
-                config.borderColorStart,
-                config.borderColorEnd,
-                Shader.TileMode.CLAMP
-            )
+            if (config.borderColorStart == config.borderColorEnd) {
+                borderPaint.shader = null
+                borderPaint.color = config.borderColorStart
+            } else {
+                borderPaint.shader = LinearGradient(
+                    borderRect.left,
+                    borderRect.top,
+                    borderRect.right,
+                    borderRect.bottom,
+                    config.borderColorStart,
+                    config.borderColorEnd,
+                    Shader.TileMode.CLAMP
+                )
+            }
         }
     }
 

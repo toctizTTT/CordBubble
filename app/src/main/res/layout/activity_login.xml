@@ -3,16 +3,16 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_screen"
+    android:background="@color/bg_canvas"
     android:orientation="vertical">
 
-    <!-- Top App Bar -->
+    <!-- Flat Swiss Top Bar (0dp elevation, 1dp bottom border, 44dp touch targets) -->
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_card"
-        android:elevation="2dp"
+        android:background="@color/bg_surface"
+        android:elevation="0dp"
         android:gravity="center_vertical"
         android:minHeight="56dp"
         android:orientation="horizontal"
@@ -21,72 +21,78 @@
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@null"
-            android:padding="8dp"
+            android:contentDescription="@string/btn_cancel"
+            android:padding="10dp"
             android:src="@drawable/ic_back"
             app:tint="@color/text_primary" />
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="4dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
             <TextView
+                style="@style/CordBubble.ScreenTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/login_title"
-                android:textColor="@color/text_primary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+                android:textSize="18sp" />
 
             <TextView
                 android:id="@+id/tvLoginStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="@string/login_waiting"
-                android:textColor="@color/text_muted"
-                android:textSize="11sp" />
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
         </LinearLayout>
 
         <ImageButton
             android:id="@+id/btnReloadLogin"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:layout_marginEnd="4dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/cd_reload_login"
-            android:padding="8dp"
+            android:padding="10dp"
             android:src="@drawable/ic_refresh"
             app:tint="@color/text_primary" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnConfirmDone"
-            style="@style/Widget.Material3.Button.TonalButton"
+            style="@style/CordBubble.Button.Primary"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
+            android:layout_height="44dp"
+            android:paddingHorizontal="12dp"
             android:text="@string/login_done_confirm"
-            android:textSize="12sp" />
+            android:textSize="12.5sp" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/border_subtle" />
 
     <ProgressBar
         android:id="@+id/loginProgress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="3dp"
+        android:layout_height="2dp"
         android:indeterminate="true"
-        android:indeterminateTint="@color/brand_primary" />
+        android:indeterminateTint="@color/accent_primary" />
 
     <FrameLayout
         android:id="@+id/loginWebContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1"
+        android:background="@color/bg_canvas" />
 
 </LinearLayout>

@@ -36,10 +36,22 @@ class FilePickerProxyActivity : AppCompatActivity() {
         }
     }
 
+    private val singleMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        copyToStableFileProviderUrisAndFinish(if (uri != null) listOf(uri) else emptyList())
+    }
+
     private val multipleMediaLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(10)
     ) { uris: List<Uri> ->
         copyToStableFileProviderUrisAndFinish(uris)
+    }
+
+    private val openSingleDocLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        copyToStableFileProviderUrisAndFinish(if (uri != null) listOf(uri) else emptyList())
     }
 
     private val openMultipleDocsLauncher = registerForActivityResult(
@@ -89,6 +101,7 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
     private fun launchPicker() {
         val acceptTypes = intent.getStringArrayExtra(EXTRA_ACCEPT_TYPES) ?: emptyArray()
+        val allowMultiple = intent.getBooleanExtra(EXTRA_ALLOW_MULTIPLE, true)
         val normalizedTypes = acceptTypes
             .flatMap { it.split(',') }
             .map { it.trim().lowercase() }
@@ -109,20 +122,29 @@ class FilePickerProxyActivity : AppCompatActivity() {
                     else ->
                         ActivityResultContracts.PickVisualMedia.ImageAndVideo
                 }
-                multipleMediaLauncher.launch(PickVisualMediaRequest(mediaType))
+                val req = PickVisualMediaRequest(mediaType)
+                if (allowMultiple) {
+                    multipleMediaLauncher.launch(req)
+                } else {
+                    singleMediaLauncher.launch(req)
+                }
                 return
             }
 
             if (wantsMediaOrEmpty) {
-                launchLegacyGetContent(arrayOf("image/*", "video/*"))
+                launchLegacyGetContent(arrayOf("image/*", "video/*"), allowMultiple)
                 return
             }
 
             val mimeFilter = normalizedTypes.filter { it.contains('/') }.ifEmpty { listOf("*/*") }
             try {
-                openMultipleDocsLauncher.launch(mimeFilter.toTypedArray())
+                if (allowMultiple) {
+                    openMultipleDocsLauncher.launch(mimeFilter.toTypedArray())
+                } else {
+                    openSingleDocLauncher.launch(mimeFilter.toTypedArray())
+                }
             } catch (_: Exception) {
-                launchLegacyGetContent(mimeFilter.toTypedArray())
+                launchLegacyGetContent(mimeFilter.toTypedArray(), allowMultiple)
             }
         } catch (_: Exception) {
             Toast.makeText(this, R.string.msg_picker_failed, Toast.LENGTH_SHORT).show()
@@ -130,14 +152,14 @@ class FilePickerProxyActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchLegacyGetContent(mimeTypes: Array<String>) {
+    private fun launchLegacyGetContent(mimeTypes: Array<String>, allowMultiple: Boolean) {
         val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
             if (mimeTypes.size > 1) {
                 putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
             }
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         legacyGetContentLauncher.launch(

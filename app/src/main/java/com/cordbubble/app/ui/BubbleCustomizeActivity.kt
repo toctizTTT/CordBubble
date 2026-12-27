@@ -180,12 +180,12 @@ class BubbleCustomizeActivity : AppCompatActivity() {
                 }
             }
         }
-        bindSwatch(binding.swatchDiscord, "#5865F2", "#00D2B4", "#5865F2")
-        bindSwatch(binding.swatchZalo, "#0068FF", "#00B8D9", "#0068FF")
-        bindSwatch(binding.swatchNeon, "#9B5DE5", "#F15BB5", "#5865F2")
-        bindSwatch(binding.swatchEmerald, "#10B981", "#06B6D4", "#064E3B")
-        bindSwatch(binding.swatchRose, "#F43F5E", "#FB923C", "#881337")
-        bindSwatch(binding.swatchSlate, "#64748B", "#CBD5E1", "#334155")
+        bindSwatch(binding.swatchSlate, "#FFFFFF", "#FFFFFF", "#141414")
+        bindSwatch(binding.swatchRose, "#E53935", "#E53935", "#0A0A0A")
+        bindSwatch(binding.swatchDiscord, "#5865F2", "#5865F2", "#5865F2")
+        bindSwatch(binding.swatchZalo, "#0068FF", "#0068FF", "#0068FF")
+        bindSwatch(binding.swatchEmerald, "#10B981", "#10B981", "#0A0A0A")
+        bindSwatch(binding.swatchNeon, "#71717A", "#71717A", "#18181B")
     }
 
     private fun setupAvatarButtons() {
@@ -372,12 +372,17 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             }
         )
 
-        binding.sliderBubbleSize.value = c.sizeDp.toFloat()
-        binding.sliderBorderWidth.value = c.borderWidthDp.toFloat()
-        binding.sliderActiveAlpha.value = c.activeAlphaPercent.toFloat()
-        binding.sliderIdleAlpha.value = c.idleAlphaPercent.toFloat()
+        // Snap stepped values defensively so Material Slider never throws IllegalStateException
+        val safeSize = (44 + ((c.sizeDp - 44) / 2) * 2).coerceIn(44, 88)
+        val safeTuck = ((c.edgeTuckPercent / 5) * 5).coerceIn(0, 60)
+        val safeFont = (80 + ((u.messageFontScalePercent - 80) / 5) * 5).coerceIn(80, 130)
+
+        binding.sliderBubbleSize.value = safeSize.toFloat()
+        binding.sliderBorderWidth.value = c.borderWidthDp.coerceIn(0, 8).toFloat()
+        binding.sliderActiveAlpha.value = c.activeAlphaPercent.coerceIn(45, 100).toFloat()
+        binding.sliderIdleAlpha.value = c.idleAlphaPercent.coerceIn(20, 100).toFloat()
         binding.switchAutoTuck.isChecked = c.autoTuckOnCollapse
-        binding.sliderEdgeTuck.value = c.edgeTuckPercent.toFloat()
+        binding.sliderEdgeTuck.value = safeTuck.toFloat()
         binding.chipGroupDimDelay.check(
             when (c.idleDimDelayMs) {
                 500L -> R.id.chipDim500
@@ -388,9 +393,9 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             }
         )
 
-        binding.sliderPanelWidth.value = c.panelWidthPercent.toFloat()
-        binding.sliderPanelHeight.value = c.panelHeightPercent.toFloat()
-        binding.sliderPanelAlpha.value = c.panelAlphaPercent.toFloat()
+        binding.sliderPanelWidth.value = c.panelWidthPercent.coerceIn(72, 98).toFloat()
+        binding.sliderPanelHeight.value = c.panelHeightPercent.coerceIn(42, 86).toFloat()
+        binding.sliderPanelAlpha.value = c.panelAlphaPercent.coerceIn(0, 100).toFloat()
 
         binding.switchSnapEdge.isChecked = c.snapToEdge
         binding.switchAutoDim.isChecked = c.autoDimWhenIdle
@@ -407,7 +412,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
                 DiscordInnerTheme.DEFAULT -> R.id.chipThemeDefault
             }
         )
-        binding.sliderFontScale.value = u.messageFontScalePercent.toFloat()
+        binding.sliderFontScale.value = safeFont.toFloat()
         binding.chipGroupDensity.check(
             when (u.messageDensity) {
                 MessageDensity.COMPACT -> R.id.chipDensityCompact
@@ -469,18 +474,17 @@ class BubbleCustomizeActivity : AppCompatActivity() {
             DiscordInnerTheme.MIDNIGHT -> "#1E293B"
             DiscordInnerTheme.DEFAULT -> "#383A40"
         }
-        val radius = OemCompatibilityHelper.dpToPx(this, 12).toFloat()
+        val radius = OemCompatibilityHelper.dpToPx(this, 8).toFloat()
         binding.innerChatPreviewBox.background = GradientDrawable().apply {
             setColor(Color.parseColor(bgHex))
             cornerRadius = radius
-            setStroke(OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 1), Color.parseColor("#3F4147"))
+            setStroke(OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 1), Color.parseColor("#262626"))
         }
         binding.innerPreviewInput.background = GradientDrawable().apply {
             setColor(Color.parseColor(inputHex))
-            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 8).toFloat()
-            if (u.syncInputAccent) {
-                setStroke(OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 1.5f), currentConfig.borderColorStart)
-            }
+            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 4).toFloat()
+            val strokeColor = if (u.syncInputAccent) currentConfig.borderColorStart else Color.parseColor("#262626")
+            setStroke(OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 1), strokeColor)
         }
         binding.innerPreviewAvatar.visibility = if (u.hideMessageAvatars) View.GONE else View.VISIBLE
         binding.innerPreviewMessage.textSize = 13f * (u.messageFontScalePercent / 100f)
@@ -512,6 +516,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         commitHandler.removeCallbacksAndMessages(null)
+        binding.previewBubble.release()
         super.onDestroy()
     }
 }

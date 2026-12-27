@@ -25,9 +25,12 @@ object WebViewSessionHelper {
         return WebViewCompat.getCurrentWebViewPackage(context)?.versionName ?: "Không xác định"
     }
 
-    fun buildUserAgent(context: Context): String {
+    fun buildUserAgent(context: Context, desktopMode: Boolean = AppPrefs.isDesktopMode): String {
         val fullVersion = WebViewCompat.getCurrentWebViewPackage(context)?.versionName ?: "131.0.0.0"
         val major = fullVersion.substringBefore('.').toIntOrNull()?.coerceAtLeast(100) ?: 131
+        if (desktopMode) {
+            return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+        }
         val androidVer = Build.VERSION.RELEASE.orEmpty().ifBlank { "14" }
         val model = Build.MODEL.orEmpty().replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Pixel 8" }
         return "Mozilla/5.0 (Linux; Android $androidVer; $model) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Mobile Safari/537.36"

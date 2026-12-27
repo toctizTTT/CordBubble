@@ -3,16 +3,16 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_screen"
+    android:background="@color/bg_canvas"
     android:orientation="vertical">
 
-    <!-- Toolbar -->
+    <!-- Flat Swiss Top Bar -->
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_card"
-        android:elevation="2dp"
+        android:background="@color/bg_surface"
+        android:elevation="0dp"
         android:gravity="center_vertical"
         android:minHeight="56dp"
         android:orientation="horizontal"
@@ -21,24 +21,27 @@
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@null"
-            android:padding="8dp"
+            android:contentDescription="@string/btn_cancel"
+            android:padding="10dp"
             android:src="@drawable/ic_back"
             app:tint="@color/text_primary" />
 
         <TextView
+            style="@style/CordBubble.ScreenTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="4dp"
             android:layout_weight="1"
-            android:text="@string/settings_title"
-            android:textColor="@color/text_primary"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:text="@string/settings_title" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/border_subtle" />
 
     <ScrollView
         android:id="@+id/scrollBody"
@@ -53,324 +56,415 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- RAM Mode Card -->
+            <!-- 1. BONG BÓNG -->
+            <TextView
+                style="@style/CordBubble.SectionTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/section_bubble" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="12dp"
+                android:background="@color/border_subtle" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:padding="@dimen/card_padding">
-
-                <TextView
-                    style="@style/CordBubble.SectionTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_ram_mode" />
-
-                <RadioGroup
-                    android:id="@+id/rgRamMode"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp">
-
-                    <RadioButton
-                        android:id="@+id/rbRamActive"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/ram_active"
-                        android:textColor="@color/text_primary" />
-
-                    <RadioButton
-                        android:id="@+id/rbRamStandby"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/ram_standby"
-                        android:textColor="@color/text_primary" />
-
-                    <RadioButton
-                        android:id="@+id/rbRamHibernated"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/ram_hibernated"
-                        android:textColor="@color/text_primary" />
-                </RadioGroup>
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchAutoHibernateCritical"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="@string/label_auto_hibernate_critical" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/desc_auto_hibernate_critical"
-                    android:textColor="@color/text_muted"
-                    android:textSize="12sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnFlushRam"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/btn_flush_ram"
-                    app:icon="@drawable/ic_bolt" />
-            </LinearLayout>
-
-            <!-- Tab Bar & Pinned Channels -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_gap"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="@dimen/card_padding">
-
-                <TextView
-                    style="@style/CordBubble.SectionTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_tab_bar_section" />
-
-                <RadioGroup
-                    android:id="@+id/rgTabBarMode"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp">
-
-                    <RadioButton
-                        android:id="@+id/rbTabAll"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/tab_mode_all"
-                        android:textColor="@color/text_primary" />
-
-                    <RadioButton
-                        android:id="@+id/rbTabPinned"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/tab_mode_pinned"
-                        android:textColor="@color/text_primary" />
-
-                    <RadioButton
-                        android:id="@+id/rbTabHidden"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/tab_mode_hidden"
-                        android:textColor="@color/text_primary" />
-                </RadioGroup>
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnManagePinned"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/btn_manage_pinned"
-                    app:icon="@drawable/ic_pin" />
-            </LinearLayout>
-
-            <!-- Message Preview Flyout (Zalo style) -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_gap"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="@dimen/card_padding">
-
-                <TextView
-                    style="@style/CordBubble.SectionTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings_preview_section" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchMsgPreview"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/label_msg_preview_enabled" />
+                    android:minHeight="44dp"
+                    android:text="@string/label_msg_preview_enabled"
+                    android:textColor="@color/text_primary" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="8dp"
+                    android:layout_marginBottom="12dp"
                     android:text="@string/desc_msg_preview_enabled"
-                    android:textColor="@color/text_muted"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@color/border_subtle" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/label_preview_duration"
                     android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
                 <RadioGroup
                     android:id="@+id/rgPreviewDuration"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
                     android:orientation="horizontal">
 
                     <RadioButton
                         android:id="@+id/rbDur2500"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="44dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="@string/preview_dur_2500"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="12.5sp" />
 
                     <RadioButton
                         android:id="@+id/rbDur4000"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="12dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="@string/preview_dur_4000"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="12.5sp" />
 
                     <RadioButton
                         android:id="@+id/rbDur6000"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="12dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="@string/preview_dur_6000"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="12.5sp" />
                 </RadioGroup>
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="8dp"
                     android:text="@string/label_preview_max_lines"
                     android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
                 <RadioGroup
                     android:id="@+id/rgPreviewLines"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
                     android:orientation="horizontal">
 
                     <RadioButton
                         android:id="@+id/rbLines2"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="44dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="@string/preview_lines_2"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="12.5sp" />
 
                     <RadioButton
                         android:id="@+id/rbLines3"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="44dp"
                         android:layout_marginStart="16dp"
+                        android:fontFeatureSettings="tnum"
                         android:text="@string/preview_lines_3"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="12.5sp" />
                 </RadioGroup>
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchHidePreviewLandscape"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/label_hide_preview_landscape" />
+                    android:minHeight="44dp"
+                    android:text="@string/label_hide_preview_landscape"
+                    android:textColor="@color/text_primary" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchShowMiniBadge"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/label_show_mini_badge" />
+                    android:minHeight="44dp"
+                    android:text="@string/label_show_mini_badge"
+                    android:textColor="@color/text_primary" />
             </LinearLayout>
 
-            <!-- Layout & Safe Mode -->
+            <!-- 2. KHUNG CHAT -->
+            <TextView
+                style="@style/CordBubble.SectionTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/section_chat_panel" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="12dp"
+                android:background="@color/border_subtle" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_gap"
                 android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:padding="@dimen/card_padding">
 
                 <TextView
-                    style="@style/CordBubble.SectionTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/settings_layout_section" />
+                    android:text="@string/label_display_mode"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <RadioGroup
+                    android:id="@+id/rgDisplayMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/rbDisplayMobile"
+                        android:layout_width="wrap_content"
+                        android:layout_height="44dp"
+                        android:text="@string/display_mode_mobile"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbDisplayDesktop"
+                        android:layout_width="wrap_content"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="20dp"
+                        android:text="@string/display_mode_desktop"
+                        android:textColor="@color/text_primary" />
+                </RadioGroup>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="12dp"
+                    android:background="@color/border_subtle" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_tab_bar_section"
+                    android:textColor="@color/text_section"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <RadioGroup
+                    android:id="@+id/rgTabBarMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp">
+
+                    <RadioButton
+                        android:id="@+id/rbTabAll"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="@string/tab_mode_all"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbTabPinned"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="@string/tab_mode_pinned"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbTabHidden"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="@string/tab_mode_hidden"
+                        android:textColor="@color/text_primary" />
+                </RadioGroup>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnManagePinned"
+                    style="@style/CordBubble.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/btn_manage_pinned" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="12dp"
+                    android:background="@color/border_subtle" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchCompactCss"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/label_compact_css" />
+                    android:minHeight="44dp"
+                    android:text="@string/label_compact_css"
+                    android:textColor="@color/text_primary" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="8dp"
                     android:text="@string/desc_compact_css"
-                    android:textColor="@color/text_muted"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchSafeMode"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/label_safe_mode" />
+                    android:minHeight="44dp"
+                    android:text="@string/label_safe_mode"
+                    android:textColor="@color/text_primary" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="8dp"
                     android:text="@string/desc_safe_mode"
-                    android:textColor="@color/text_muted"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchDndBadge"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/label_dnd_badge" />
+                    android:minHeight="44dp"
+                    android:text="@string/label_dnd_badge"
+                    android:textColor="@color/text_primary" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/desc_dnd_badge"
-                    android:textColor="@color/text_muted"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <!-- System & Account Actions -->
+            <!-- 3. HIỆU NĂNG & PIN -->
+            <TextView
+                style="@style/CordBubble.SectionTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/section_performance" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="12dp"
+                android:background="@color/border_subtle" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_gap"
                 android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:padding="@dimen/card_padding">
 
-                <TextView
-                    style="@style/CordBubble.SectionTitle"
-                    android:layout_width="wrap_content"
+                <RadioGroup
+                    android:id="@+id/rgRamMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <RadioButton
+                        android:id="@+id/rbRamActive"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="@string/ram_active"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbRamStandby"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="@string/ram_standby"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbRamHibernated"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="@string/ram_hibernated"
+                        android:textColor="@color/text_primary" />
+                </RadioGroup>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="10dp"
+                    android:background="@color/border_subtle" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAutoHibernateCritical"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/settings_system_section" />
+                    android:minHeight="44dp"
+                    android:text="@string/label_auto_hibernate_critical"
+                    android:textColor="@color/text_primary" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/desc_auto_hibernate_critical"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFlushRam"
+                    style="@style/CordBubble.Button.Primary"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/btn_flush_ram" />
+            </LinearLayout>
+
+            <!-- 4. TÀI KHOẢN -->
+            <TextView
+                style="@style/CordBubble.SectionTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/section_account" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="12dp"
+                android:background="@color/border_subtle" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnOpenOverlaySettings"
-                    style="@style/Widget.Material3.Button.TonalButton"
+                    style="@style/CordBubble.Button.Secondary"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
-                    android:layout_marginTop="10dp"
                     android:text="@string/btn_open_overlay_settings" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnOpenOemSettings"
-                    style="@style/Widget.Material3.Button.TonalButton"
+                    style="@style/CordBubble.Button.Secondary"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
@@ -378,7 +472,7 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnReloadWeb"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/CordBubble.Button.Secondary"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
@@ -386,7 +480,7 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnRelogin"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/CordBubble.Button.Secondary"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
@@ -394,7 +488,7 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnClearCache"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/CordBubble.Button.Secondary"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
@@ -402,12 +496,11 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnLogoutDiscord"
-                    style="@style/Widget.Material3.Button.TextButton"
+                    style="@style/CordBubble.Button.Danger"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/btn_logout_discord"
-                    android:textColor="@color/brand_danger" />
+                    android:layout_marginTop="12dp"
+                    android:text="@string/btn_logout_discord" />
             </LinearLayout>
 
             <TextView
@@ -416,6 +509,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:layout_marginBottom="16dp"
+                android:fontFeatureSettings="tnum"
                 android:gravity="center"
                 android:textColor="@color/text_muted"
                 android:textSize="12sp" />

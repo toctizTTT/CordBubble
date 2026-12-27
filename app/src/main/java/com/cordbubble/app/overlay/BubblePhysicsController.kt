@@ -252,8 +252,12 @@ class BubblePhysicsController(
                 cancelSprings()
                 mainHandler.removeCallbacks(idleTuckAndDimRunnable)
                 bubbleContainer?.setShadowActive(style.showShadow)
-                bubbleView.animate().alpha(style.activeAlphaPercent / 100f).setDuration(80L).start()
-                bubbleView.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80L).start()
+                bubbleView.animate()
+                    .alpha(style.activeAlphaPercent / 100f)
+                    .scaleX(0.95f)
+                    .scaleY(0.95f)
+                    .setDuration(80L)
+                    .start()
 
                 downRawX = event.rawX
                 downRawY = event.rawY

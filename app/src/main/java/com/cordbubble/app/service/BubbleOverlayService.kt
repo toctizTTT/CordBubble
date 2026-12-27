@@ -126,6 +126,8 @@ class BubbleOverlayService : Service(),
     private var activePreviewSender: String = ""
     private var activePreviewPath: String = ""
     private var activePreviewNotifId: String = ""
+    private var previewFadeGen: Int = 0
+    private var activePinnedPopup: PopupMenu? = null
     private val activePreviewLines = ArrayDeque<String>(3)
     private val previewHideRunnable = Runnable { dismissMessagePreview(reTuckBubble = true) }
 
@@ -261,19 +263,18 @@ class BubbleOverlayService : Service(),
         mainHandler.post {
             if (isDestroyed || isAwaitingFilePicker) return@post
             dismissMessagePreview(reTuckBubble = false)
+            activePinnedPopup?.dismiss()
+            activePinnedPopup = null
             isAwaitingFilePicker = true
             panelView?.let { pView ->
                 pView.animate().cancel()
                 pView.visibility = View.GONE
-                if (isPanelAttached) {
-                    panelParams.flags = panelParams.flags or
-                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                    try {
-                        windowManager.updateViewLayout(pView, panelParams)
-                    } catch (_: Exception) {
-                    }
-                }
+                panelParams.flags = (panelParams.flags or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) and
+                    WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+                panelParams.dimAmount = 0f
+                safeUpdateWindowView(pView, panelParams, isPanelAttached)
             }
             bubbleView?.visibility = View.GONE
         }
@@ -287,12 +288,8 @@ class BubbleOverlayService : Service(),
                 panelParams.flags = panelParams.flags and
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                if (isPanelAttached) {
-                    try {
-                        windowManager.updateViewLayout(pView, panelParams)
-                    } catch (_: Exception) {
-                    }
-                }
+                applyPanelScrimDim(AppPrefs.styleConfig)
+                safeUpdateWindowView(pView, panelParams, isPanelAttached)
             }
             if (isPanelExpanded) {
                 panelView?.visibility = View.VISIBLE
@@ -311,6 +308,7 @@ class BubbleOverlayService : Service(),
         panelParams.flags = panelParams.flags and
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        applyPanelScrimDim(AppPrefs.styleConfig)
         expandPanel()
     }
 
@@ -432,11 +430,10 @@ class BubbleOverlayService : Service(),
         )
         bView.setOnTouchListener(physicsController)
 
-        try {
-            windowManager.addView(bView, bubbleParams)
+        if (safeAddWindowView(bView, bubbleParams)) {
             isBubbleAttached = true
             physicsController?.applySavedPositionRatio(tuckImmediately = style.autoTuckOnCollapse)
-        } catch (_: Exception) {
+        } else {
             stopSelf()
             return
         }
@@ -632,29 +629,40 @@ class BubbleOverlayService : Service(),
         landscapeChatPane?.visibility = if (showSettings) View.GONE else View.VISIBLE
         landscapeSettingsPane?.visibility = if (showSettings) View.VISIBLE else View.GONE
 
+        val onWhite = ContextCompat.getColor(themedContext, R.color.text_on_brand)
+        val muted = ContextCompat.getColor(themedContext, R.color.overlay_text_muted)
         if (showSettings) {
             btnLandTabSetting?.setBackgroundResource(R.drawable.bg_chip_active)
-            btnLandTabSetting?.setTextColor(Color.WHITE)
+            btnLandTabSetting?.setTextColor(onWhite)
             btnLandTabChat?.background = null
-            btnLandTabChat?.setTextColor(ContextCompat.getColor(themedContext, R.color.overlay_text_muted))
+            btnLandTabChat?.setTextColor(muted)
         } else {
             btnLandTabChat?.setBackgroundResource(R.drawable.bg_chip_active)
-            btnLandTabChat?.setTextColor(Color.WHITE)
+            btnLandTabChat?.setTextColor(onWhite)
             btnLandTabSetting?.background = null
-            btnLandTabSetting?.setTextColor(ContextCompat.getColor(themedContext, R.color.overlay_text_muted))
+            btnLandTabSetting?.setTextColor(muted)
         }
         refreshLandscapeQuickSettingChips()
     }
 
     private fun refreshLandscapeQuickSettingChips() {
         val ui = AppPrefs.discordUiConfig
-        val activeColor = ContextCompat.getColor(themedContext, R.color.brand_primary)
-        val idleColor = 0xFF2A2C31.toInt()
-        btnLandHideHeader?.backgroundTintList = ColorStateList.valueOf(if (ui.hideDiscordHeader) activeColor else idleColor)
-        btnLandSafeMode?.backgroundTintList = ColorStateList.valueOf(if (AppPrefs.isSafeModeEnabled) activeColor else idleColor)
-        btnLandThemeDefault?.backgroundTintList = ColorStateList.valueOf(if (ui.innerTheme == DiscordInnerTheme.DEFAULT) activeColor else idleColor)
-        btnLandThemeAmoled?.backgroundTintList = ColorStateList.valueOf(if (ui.innerTheme == DiscordInnerTheme.AMOLED_BLACK) activeColor else idleColor)
-        btnLandThemeMidnight?.backgroundTintList = ColorStateList.valueOf(if (ui.innerTheme == DiscordInnerTheme.MIDNIGHT) activeColor else idleColor)
+        val activeBg = ColorStateList.valueOf(ContextCompat.getColor(themedContext, R.color.brand_primary))
+        val idleBg = ColorStateList.valueOf(0xFF1C1C1E.toInt())
+        val activeText = ContextCompat.getColor(themedContext, R.color.text_on_brand)
+        val idleText = ContextCompat.getColor(themedContext, R.color.overlay_text)
+
+        fun styleQuickChip(view: TextView?, active: Boolean) {
+            view ?: return
+            view.backgroundTintList = if (active) activeBg else idleBg
+            view.setTextColor(if (active) activeText else idleText)
+        }
+
+        styleQuickChip(btnLandHideHeader, ui.hideDiscordHeader)
+        styleQuickChip(btnLandSafeMode, AppPrefs.isSafeModeEnabled)
+        styleQuickChip(btnLandThemeDefault, ui.innerTheme == DiscordInnerTheme.DEFAULT)
+        styleQuickChip(btnLandThemeAmoled, ui.innerTheme == DiscordInnerTheme.AMOLED_BLACK)
+        styleQuickChip(btnLandThemeMidnight, ui.innerTheme == DiscordInnerTheme.MIDNIGHT)
     }
 
     private fun updateLandscapeColumnOrder() {
@@ -778,14 +786,15 @@ class BubbleOverlayService : Service(),
         activePreviewPath = path
         activePreviewNotifId = notifId
 
-        // Apply AMOLED-matching background when enabled
+        // Swiss Minimal flat card: #141414 (#0A0A0A in AMOLED), 8dp crisp corner, 1dp #262626 border, 0dp elevation
         val isAmoled = AppPrefs.discordUiConfig.innerTheme == DiscordInnerTheme.AMOLED_BLACK
+        card.elevation = 0f
         card.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (isAmoled) "#111214" else "#22252A"))
-            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 24).toFloat()
+            setColor(Color.parseColor(if (isAmoled) "#0A0A0A" else "#141414"))
+            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 8).toFloat()
             setStroke(
                 OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 1),
-                Color.parseColor(if (isAmoled) "#2E3138" else "#3A3E47")
+                Color.parseColor("#262626")
             )
         }
 
@@ -829,28 +838,26 @@ class BubbleOverlayService : Service(),
         previewParams.x = targetX
         previewParams.y = targetY
 
+        previewFadeGen++
         mainHandler.removeCallbacks(previewHideRunnable)
         fView.animate().cancel()
 
-        if (!isPreviewAttached) {
-            try {
-                windowManager.addView(fView, previewParams)
+        if (!isPreviewAttached && !fView.isAttachedToWindow) {
+            if (safeAddWindowView(fView, previewParams)) {
                 isPreviewAttached = true
                 val slideFrom = OemCompatibilityHelper.dpToPx(this, if (bubbleOnLeft) -12 else 12).toFloat()
                 fView.alpha = 0f
                 fView.translationX = slideFrom
-                fView.animate().alpha(1f).translationX(0f).setDuration(180L).start()
-            } catch (_: Exception) {
+                fView.animate().alpha(1f).translationX(0f).setDuration(160L).start()
+            } else {
                 isPreviewAttached = false
                 return
             }
         } else {
+            isPreviewAttached = true
             fView.alpha = 1f
             fView.translationX = 0f
-            try {
-                windowManager.updateViewLayout(fView, previewParams)
-            } catch (_: Exception) {
-            }
+            safeUpdateWindowView(fView, previewParams, isPreviewAttached)
         }
 
         mainHandler.postDelayed(previewHideRunnable, AppPrefs.messagePreviewDurationMs)
@@ -859,28 +866,26 @@ class BubbleOverlayService : Service(),
     private fun dismissMessagePreview(reTuckBubble: Boolean) {
         mainHandler.removeCallbacks(previewHideRunnable)
         val fView = previewFlyoutView ?: return
+        val fadeToken = ++previewFadeGen
         fView.animate().cancel()
-        if (!isPreviewAttached) return
+        if (!isPreviewAttached && !fView.isAttachedToWindow) return
 
         val removeNow = {
-            if (isPreviewAttached) {
-                try {
-                    windowManager.removeView(fView)
-                } catch (_: Exception) {
-                }
+            if (fadeToken == previewFadeGen) {
+                safeRemoveWindowView(fView, isPreviewAttached)
                 isPreviewAttached = false
-            }
-            activePreviewLines.clear()
-            activePreviewSender = ""
-            if (reTuckBubble && !isPanelExpanded && !isDestroyed) {
-                physicsController?.scheduleIdleTuckAndDim()
+                activePreviewLines.clear()
+                activePreviewSender = ""
+                if (reTuckBubble && !isPanelExpanded && !isDestroyed) {
+                    physicsController?.scheduleIdleTuckAndDim()
+                }
             }
         }
 
         if (reTuckBubble && !isDestroyed) {
             fView.animate()
                 .alpha(0f)
-                .setDuration(150L)
+                .setDuration(140L)
                 .withEndAction { removeNow() }
                 .start()
         } else {
@@ -939,10 +944,19 @@ class BubbleOverlayService : Service(),
     }
 
     private fun showPinnedChannelsPopup(anchor: View) {
+        activePinnedPopup?.dismiss()
         val popup = PopupMenu(themedContext, anchor)
+        activePinnedPopup = popup
+        popup.setOnDismissListener {
+            if (activePinnedPopup === popup) activePinnedPopup = null
+        }
         val pinned = PinnedChannelStore.getAll()
         pinned.forEachIndexed { index, ch ->
-            val label = if (ch.isDefault) "★ ${ch.name}" else ch.name
+            val label = if (ch.isDefault) {
+                "${ch.name} (${getString(R.string.pinned_default_badge)})"
+            } else {
+                ch.name
+            }
             popup.menu.add(Menu.NONE, 100 + index, index, label)
         }
         val manageId = 9001
@@ -1003,15 +1017,28 @@ class BubbleOverlayService : Service(),
         val opaqueColor = AppPrefs.discordUiConfig.opaqueBackgroundColor()
         val radiusPx = resources.getDimension(R.dimen.panel_radius)
         val strokePx = OemCompatibilityHelper.dpToPx(this, 1)
+        panelCard?.elevation = 0f
         panelCard?.alpha = 1f
         panelCard?.background = GradientDrawable().apply {
             setColor(opaqueColor)
             cornerRadius = radiusPx
-            setStroke(strokePx, 0xFF3F4147.toInt())
+            setStroke(strokePx, 0xFF262626.toInt())
         }
         webViewHostWrap?.setBackgroundColor(opaqueColor)
         webViewContainer?.setBackgroundColor(opaqueColor)
         webEngine?.webView?.setBackgroundColor(opaqueColor)
+    }
+
+    private fun applyPanelScrimDim(style: BubbleStyleConfig) {
+        if (!::panelParams.isInitialized) return
+        val pct = style.panelAlphaPercent.coerceIn(0, 100)
+        if (pct > 0 && !isAwaitingFilePicker) {
+            panelParams.flags = panelParams.flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND
+            panelParams.dimAmount = (pct / 100f) * 0.75f
+        } else {
+            panelParams.flags = panelParams.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+            panelParams.dimAmount = 0f
+        }
     }
 
     override fun onStyleChanged() {
@@ -1025,13 +1052,10 @@ class BubbleOverlayService : Service(),
         bubbleContainer?.applyStyle(style)
 
         val newSize = computeBubbleWindowPx(style)
-        if (isBubbleAttached && bubbleView != null) {
+        if (bubbleView != null) {
             bubbleParams.width = newSize
             bubbleParams.height = newSize
-            try {
-                windowManager.updateViewLayout(bubbleView, bubbleParams)
-            } catch (_: Exception) {
-            }
+            safeUpdateWindowView(bubbleView, bubbleParams, isBubbleAttached)
         }
 
         if (!isPanelExpanded) {
@@ -1042,6 +1066,7 @@ class BubbleOverlayService : Service(),
         updateHeaderIconsState()
         refreshLandscapeQuickSettingChips()
         applyPanelOpaqueBackground()
+        applyPanelScrimDim(style)
 
         renderChannelTabs()
         updatePanelGeometry()
@@ -1134,12 +1159,8 @@ class BubbleOverlayService : Service(),
             }
         }
 
-        if (isPanelAttached && pView.isAttachedToWindow) {
-            try {
-                windowManager.updateViewLayout(pView, panelParams)
-            } catch (_: Exception) {
-            }
-        }
+        applyPanelScrimDim(style)
+        safeUpdateWindowView(pView, panelParams, isPanelAttached)
     }
 
     private fun expandPanel() {
@@ -1158,20 +1179,19 @@ class BubbleOverlayService : Service(),
 
         updatePanelGeometry()
 
-        if (!isPanelAttached) {
-            try {
-                windowManager.addView(pView, panelParams)
+        if (!isPanelAttached && !pView.isAttachedToWindow) {
+            if (safeAddWindowView(pView, panelParams)) {
                 isPanelAttached = true
-            } catch (_: Exception) {
+            } else {
                 isPanelExpanded = false
                 return
             }
         }
         pView.visibility = View.VISIBLE
         pView.alpha = 0f
-        pView.scaleX = 0.94f
-        pView.scaleY = 0.94f
-        pView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).start()
+        pView.scaleX = 0.96f
+        pView.scaleY = 0.96f
+        pView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140L).start()
 
         bubbleView?.visibility = View.GONE
         webEngine?.setPanelVisible(true)
@@ -1182,6 +1202,8 @@ class BubbleOverlayService : Service(),
     }
 
     private fun collapsePanel() {
+        activePinnedPopup?.dismiss()
+        activePinnedPopup = null
         val pView = panelView ?: return
         pView.animate().cancel()
         if (!isPanelExpanded) return
@@ -1190,13 +1212,8 @@ class BubbleOverlayService : Service(),
 
         webEngine?.setPanelVisible(false)
         pView.visibility = View.GONE
-        if (isPanelAttached) {
-            try {
-                windowManager.removeView(pView)
-            } catch (_: Exception) {
-            }
-            isPanelAttached = false
-        }
+        safeRemoveWindowView(pView, isPanelAttached)
+        isPanelAttached = false
 
         bubbleView?.visibility = View.VISIBLE
         physicsController?.onPanelCollapsed()
@@ -1206,11 +1223,10 @@ class BubbleOverlayService : Service(),
         val dView = dismissView ?: return
         isDismissTargetVisible = true
         dView.animate().cancel()
-        if (!isDismissAttached) {
-            try {
-                windowManager.addView(dView, dismissParams)
+        if (!isDismissAttached && !dView.isAttachedToWindow) {
+            if (safeAddWindowView(dView, dismissParams)) {
                 isDismissAttached = true
-            } catch (_: Exception) {
+            } else {
                 isDismissTargetVisible = false
                 return
             }
@@ -1225,17 +1241,14 @@ class BubbleOverlayService : Service(),
         val dView = dismissView ?: return
         isDismissTargetVisible = false
         dView.animate().cancel()
-        if (!isDismissAttached) return
+        if (!isDismissAttached && !dView.isAttachedToWindow) return
         dView.animate()
             .alpha(0f)
             .translationY(40f)
             .setDuration(120L)
             .withEndAction {
-                if (!isDismissTargetVisible && isDismissAttached && !isDestroyed) {
-                    try {
-                        windowManager.removeView(dView)
-                    } catch (_: Exception) {
-                    }
+                if (!isDismissTargetVisible && !isDestroyed) {
+                    safeRemoveWindowView(dView, isDismissAttached)
                     isDismissAttached = false
                 }
             }
@@ -1281,7 +1294,10 @@ class BubbleOverlayService : Service(),
         val mode = AppPrefs.tabBarMode
 
         val accent = ContextCompat.getColor(themedContext, R.color.brand_primary)
-        val idleTint = 0xFF2F3136.toInt()
+        val activeText = ContextCompat.getColor(themedContext, R.color.text_on_brand)
+        val idleText = ContextCompat.getColor(themedContext, R.color.overlay_text)
+        val idleMuted = ContextCompat.getColor(themedContext, R.color.overlay_text_muted)
+        val idleTint = 0xFF1C1C1E.toInt()
         val pinnedList = PinnedChannelStore.getAll()
         val pinnedPaths = pinnedList.map { it.path }.toSet()
 
@@ -1308,7 +1324,9 @@ class BubbleOverlayService : Service(),
             val title = tabView.findViewById<TextView>(R.id.tvTabTitle)
             val btnClose = tabView.findViewById<ImageButton>(R.id.btnCloseTab)
 
+            val isActive = (ch.path == currentPath)
             ivPin.visibility = View.VISIBLE
+            ivPin.imageTintList = ColorStateList.valueOf(if (isActive) activeText else idleMuted)
             btnClose.visibility = View.GONE
             val dynamicMatch = recentChannels.firstOrNull { it.path == ch.path }
             dot.visibility = if (dynamicMatch?.hasUnreadDot == true || (dynamicMatch?.unreadCount ?: 0) > 0) {
@@ -1317,7 +1335,8 @@ class BubbleOverlayService : Service(),
                 View.GONE
             }
             title.text = PinnedChannelStore.cleanTitle(ch.name)
-            tabView.backgroundTintList = ColorStateList.valueOf(if (ch.path == currentPath) accent else idleTint)
+            title.setTextColor(if (isActive) activeText else idleText)
+            tabView.backgroundTintList = ColorStateList.valueOf(if (isActive) accent else idleTint)
 
             tabView.setOnClickListener {
                 switchToChannelPath(ch.path, ch.name, dynamicMatch?.lastNotificationId)
@@ -1346,11 +1365,14 @@ class BubbleOverlayService : Service(),
                 val title = tabView.findViewById<TextView>(R.id.tvTabTitle)
                 val btnClose = tabView.findViewById<ImageButton>(R.id.btnCloseTab)
 
+                val isActive = (ch.path == currentPath)
                 ivPin.visibility = View.GONE
                 btnClose.visibility = View.VISIBLE
+                btnClose.imageTintList = ColorStateList.valueOf(if (isActive) activeText else idleMuted)
                 dot.visibility = if (ch.hasUnreadDot || ch.unreadCount > 0) View.VISIBLE else View.GONE
                 title.text = PinnedChannelStore.cleanTitle(ch.title)
-                tabView.backgroundTintList = ColorStateList.valueOf(if (ch.path == currentPath) accent else idleTint)
+                title.setTextColor(if (isActive) activeText else idleText)
+                tabView.backgroundTintList = ColorStateList.valueOf(if (isActive) accent else idleTint)
 
                 tabView.setOnClickListener {
                     switchToChannelPath(ch.path, ch.title, ch.lastNotificationId)
@@ -1362,8 +1384,6 @@ class BubbleOverlayService : Service(),
                 container.addView(tabView)
             }
         }
-
-        // Already rendered at top of renderChannelTabs()
     }
 
     private fun renderLandscapeChannelList(
@@ -1373,7 +1393,10 @@ class BubbleOverlayService : Service(),
     ) {
         val landContainer = landscapeChannelContainer ?: return
         landContainer.removeAllViews()
-        val idleTint = 0xFF2A2C31.toInt()
+        val activeText = ContextCompat.getColor(themedContext, R.color.text_on_brand)
+        val idleText = ContextCompat.getColor(themedContext, R.color.overlay_text)
+        val idleMuted = ContextCompat.getColor(themedContext, R.color.overlay_text_muted)
+        val idleTint = 0xFF1C1C1E.toInt()
 
         for (ch in pinnedList) {
             val row = inflater.inflate(R.layout.item_landscape_channel, landContainer, false)
@@ -1382,12 +1405,15 @@ class BubbleOverlayService : Service(),
             val title = row.findViewById<TextView>(R.id.tvLandTitle)
             val btnClose = row.findViewById<ImageButton>(R.id.btnLandCloseTab)
 
+            val isActive = (ch.path == currentPath)
             ivPin.visibility = View.VISIBLE
+            ivPin.imageTintList = ColorStateList.valueOf(if (isActive) activeText else idleMuted)
             btnClose.visibility = View.GONE
             val dynamicMatch = recentChannels.firstOrNull { it.path == ch.path }
             dot.visibility = if (dynamicMatch?.hasUnreadDot == true || (dynamicMatch?.unreadCount ?: 0) > 0) View.VISIBLE else View.GONE
             title.text = PinnedChannelStore.cleanTitle(ch.name)
-            row.backgroundTintList = ColorStateList.valueOf(if (ch.path == currentPath) accent else idleTint)
+            title.setTextColor(if (isActive) activeText else idleText)
+            row.backgroundTintList = ColorStateList.valueOf(if (isActive) accent else idleTint)
 
             row.setOnClickListener {
                 switchToChannelPath(ch.path, ch.name, dynamicMatch?.lastNotificationId)
@@ -1403,11 +1429,14 @@ class BubbleOverlayService : Service(),
             val title = row.findViewById<TextView>(R.id.tvLandTitle)
             val btnClose = row.findViewById<ImageButton>(R.id.btnLandCloseTab)
 
+            val isActive = (ch.path == currentPath)
             ivPin.visibility = View.GONE
             btnClose.visibility = View.VISIBLE
+            btnClose.imageTintList = ColorStateList.valueOf(if (isActive) activeText else idleMuted)
             dot.visibility = if (ch.hasUnreadDot || ch.unreadCount > 0) View.VISIBLE else View.GONE
             title.text = PinnedChannelStore.cleanTitle(ch.title)
-            row.backgroundTintList = ColorStateList.valueOf(if (ch.path == currentPath) accent else idleTint)
+            title.setTextColor(if (isActive) activeText else idleText)
+            row.backgroundTintList = ColorStateList.valueOf(if (isActive) accent else idleTint)
 
             row.setOnClickListener {
                 switchToChannelPath(ch.path, ch.title, ch.lastNotificationId)
@@ -1501,9 +1530,13 @@ class BubbleOverlayService : Service(),
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        activePinnedPopup?.dismiss()
+        activePinnedPopup = null
         dismissMessagePreview(reTuckBubble = false)
         physicsController?.onConfigurationRotated()
+        renderChannelTabs()
         if (isPanelExpanded && !isAwaitingFilePicker) {
+            panelView?.let { ViewCompat.requestApplyInsets(it) }
             updatePanelGeometry()
         }
     }
@@ -1511,6 +1544,8 @@ class BubbleOverlayService : Service(),
     override fun onDestroy() {
         isDestroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        activePinnedPopup?.dismiss()
+        activePinnedPopup = null
         WebViewSessionHelper.flushSessionNow()
         CordBubbleApp.instance.unregisterStyleListener(this)
         if (CordBubbleApp.instance.activeFilePickerListener === this) {
@@ -1527,19 +1562,29 @@ class BubbleOverlayService : Service(),
         dismissView?.animate()?.cancel()
         panelView?.animate()?.cancel()
 
+        previewFlyoutView?.setOnTouchListener(null)
+        bubbleView?.setOnTouchListener(null)
+        panelView?.let { pView ->
+            pView.onBackPressedListener = null
+            ViewCompat.setOnApplyWindowInsetsListener(pView, null)
+        }
+
         physicsController?.destroy()
         physicsController = null
+
+        bubbleContainer?.release()
+        bubbleContainer = null
 
         webEngine?.destroy()
         webEngine = null
 
-        removeViewSafely(previewFlyoutView, isPreviewAttached)
+        safeRemoveWindowView(previewFlyoutView, isPreviewAttached)
         isPreviewAttached = false
-        removeViewSafely(bubbleView, isBubbleAttached)
+        safeRemoveWindowView(bubbleView, isBubbleAttached)
         isBubbleAttached = false
-        removeViewSafely(dismissView, isDismissAttached)
+        safeRemoveWindowView(dismissView, isDismissAttached)
         isDismissAttached = false
-        removeViewSafely(panelView, isPanelAttached)
+        safeRemoveWindowView(panelView, isPanelAttached)
         isPanelAttached = false
 
         try {
@@ -1550,8 +1595,28 @@ class BubbleOverlayService : Service(),
         super.onDestroy()
     }
 
-    private fun removeViewSafely(view: View?, attached: Boolean) {
-        if (view != null && attached) {
+    private fun safeAddWindowView(view: View, params: WindowManager.LayoutParams): Boolean {
+        if (view.isAttachedToWindow) return true
+        return try {
+            windowManager.addView(view, params)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun safeUpdateWindowView(view: View?, params: WindowManager.LayoutParams, trackedAttached: Boolean) {
+        if (view == null || (!trackedAttached && !view.isAttachedToWindow)) return
+        try {
+            if (view.isAttachedToWindow) {
+                windowManager.updateViewLayout(view, params)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun safeRemoveWindowView(view: View?, trackedAttached: Boolean) {
+        if (view != null && (trackedAttached || view.isAttachedToWindow)) {
             try {
                 windowManager.removeView(view)
             } catch (_: Exception) {
@@ -1579,7 +1644,10 @@ class BubbleOverlayService : Service(),
 
         fun start(context: Context) {
             val intent = Intent(context, BubbleOverlayService::class.java).setAction(ACTION_START)
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: Exception) {
+            }
         }
 
         fun stop(context: Context) {
