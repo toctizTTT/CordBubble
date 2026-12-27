@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -18,12 +19,16 @@ import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -36,19 +41,24 @@ import com.cordbubble.app.R
 import com.cordbubble.app.compat.OemCompatibilityHelper
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.config.BubbleStyleConfig
+import com.cordbubble.app.config.TabBarMode
+import com.cordbubble.app.core.prefs.PinnedChannelStore
 import com.cordbubble.app.overlay.BackAwareFrameLayout
-import com.cordbubble.app.overlay.BubbleAvatarView
 import com.cordbubble.app.overlay.BubblePhysicsController
 import com.cordbubble.app.overlay.DismissTargetView
+import com.cordbubble.app.overlay.engine.ShapedBubbleContainer
 import com.cordbubble.app.ui.BubbleCustomizeActivity
 import com.cordbubble.app.ui.ExternalLinkProxyActivity
+import com.cordbubble.app.ui.FilePickerProxyActivity
 import com.cordbubble.app.ui.OnboardingActivity
+import com.cordbubble.app.ui.PinnedChannelsActivity
 import com.cordbubble.app.web.DiscordWebEngine
 import com.cordbubble.app.web.RecentChannel
 
 class BubbleOverlayService : Service(),
     DiscordWebEngine.EngineListener,
-    CordBubbleApp.StyleChangeListener {
+    CordBubbleApp.StyleChangeListener,
+    CordBubbleApp.FilePickerBridgeListener {
 
     private lateinit var windowManager: WindowManager
     private lateinit var themedContext: Context
@@ -59,7 +69,7 @@ class BubbleOverlayService : Service(),
     private var physicsController: BubblePhysicsController? = null
 
     private var bubbleView: View? = null
-    private var bubbleAvatar: BubbleAvatarView? = null
+    private var bubbleContainer: ShapedBubbleContainer? = null
     private var tvUnreadBadge: TextView? = null
     private lateinit var bubbleParams: WindowManager.LayoutParams
 
@@ -70,16 +80,21 @@ class BubbleOverlayService : Service(),
     private var panelView: BackAwareFrameLayout? = null
     private var panelCard: LinearLayout? = null
     private var tvPanelTitle: TextView? = null
+    private var btnPanelPin: ImageButton? = null
+    private var btnPanelSidebar: ImageButton? = null
     private var panelProgress: ProgressBar? = null
+    private var channelTabScroll: HorizontalScrollView? = null
     private var channelTabContainer: LinearLayout? = null
     private var webViewContainer: FrameLayout? = null
     private lateinit var panelParams: WindowManager.LayoutParams
 
     private var isPanelExpanded = false
+    private var isAwaitingFilePicker = false
     private var isBubbleAttached = false
     private var isDismissAttached = false
     private var isPanelAttached = false
     private var currentImeBottomPx = 0
+    private var currentSystemBarBottomPx = 0
 
     private var unreadCount = 0
     private var hasUnreadDot = false
@@ -102,19 +117,26 @@ class BubbleOverlayService : Service(),
         startForegroundSafely()
         CordBubbleApp.instance.isOverlayServiceRunning = true
         CordBubbleApp.instance.registerStyleListener(this)
+        CordBubbleApp.instance.activeFilePickerListener = this
 
-        recentChannels.add(
-            RecentChannel(
-                path = "/channels/@me",
-                title = getString(R.string.overlay_tab_home),
-                channelId = "@me"
+        val defaultPinned = PinnedChannelStore.getDefaultChannel()
+        if (defaultPinned != null) {
+            currentPath = defaultPinned.path
+        } else {
+            recentChannels.add(
+                RecentChannel(
+                    path = "/channels/@me",
+                    title = getString(R.string.overlay_tab_home),
+                    channelId = "@me"
+                )
             )
-        )
+        }
 
         setupOverlayWindows()
         setupWebEngine()
         applyStyleHotReload()
         renderChannelTabs()
+        physicsController?.onPanelCollapsed()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -129,13 +151,26 @@ class BubbleOverlayService : Service(),
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_PANEL -> {
-                if (isPanelExpanded) collapsePanel() else expandPanel()
+                if (isAwaitingFilePicker) {
+                    recoverFromStuckFilePicker()
+                } else if (isPanelExpanded) {
+                    collapsePanel()
+                } else {
+                    expandPanel()
+                }
             }
             ACTION_RELOAD_STYLE -> {
                 applyStyleHotReload()
             }
             ACTION_RELOAD_WEB -> {
                 webEngine?.reload()
+            }
+            ACTION_HIBERNATE_RAM -> {
+                if (!isAwaitingFilePicker) {
+                    if (isPanelExpanded) collapsePanel()
+                    webEngine?.forceHibernateNow()
+                    Toast.makeText(themedContext, R.string.msg_ram_flushed, Toast.LENGTH_SHORT).show()
+                }
             }
             ACTION_OPEN_CHANNEL -> {
                 val notifId = intent.getStringExtra(EXTRA_NOTIF_ID)
@@ -149,6 +184,51 @@ class BubbleOverlayService : Service(),
             }
         }
         return START_STICKY
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Automatically yield ~150-200MB RAM to heavy games when panel is collapsed
+        if (!isPanelExpanded && !isAwaitingFilePicker &&
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            mainHandler.post {
+                if (!isPanelExpanded && !isAwaitingFilePicker) {
+                    webEngine?.forceHibernateNow()
+                }
+            }
+        }
+    }
+
+    // ---- File picker z-order fix (NEVER pauses/freezes WebView!) ----
+    override fun onFilePickerOpened() {
+        mainHandler.post {
+            if (isAwaitingFilePicker) return@post
+            isAwaitingFilePicker = true
+            panelView?.visibility = View.GONE
+            bubbleView?.visibility = View.GONE
+        }
+    }
+
+    override fun onFilePickerClosed() {
+        mainHandler.post {
+            if (!isAwaitingFilePicker) return@post
+            isAwaitingFilePicker = false
+            if (isPanelExpanded) {
+                panelView?.visibility = View.VISIBLE
+                bubbleView?.visibility = View.GONE
+                updatePanelGeometry()
+            } else {
+                bubbleView?.visibility = View.VISIBLE
+                expandPanel()
+            }
+        }
+    }
+
+    private fun recoverFromStuckFilePicker() {
+        FilePickerProxyActivity.cancelPendingCallback()
+        isAwaitingFilePicker = false
+        expandPanel()
     }
 
     private fun startForegroundSafely() {
@@ -171,14 +251,18 @@ class BubbleOverlayService : Service(),
             Intent(this, OnboardingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val toggleIntent = PendingIntent.getService(
             this,
             11,
             Intent(this, BubbleOverlayService::class.java).setAction(ACTION_TOGGLE_PANEL),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
+        val flushIntent = PendingIntent.getService(
+            this,
+            13,
+            Intent(this, BubbleOverlayService::class.java).setAction(ACTION_HIBERNATE_RAM),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val stopIntent = PendingIntent.getService(
             this,
             12,
@@ -195,6 +279,7 @@ class BubbleOverlayService : Service(),
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openAppIntent)
             .addAction(0, getString(R.string.notif_action_toggle), toggleIntent)
+            .addAction(0, getString(R.string.notif_action_flush_ram), flushIntent)
             .addAction(0, getString(R.string.notif_action_stop), stopIntent)
             .build()
     }
@@ -205,10 +290,10 @@ class BubbleOverlayService : Service(),
         val style = AppPrefs.styleConfig
         val bubbleTotalPx = computeBubbleWindowPx(style)
 
-        // 1. Floating bubble window
+        // Window 1: Floating bubble (ONLY window with FLAG_LAYOUT_NO_LIMITS for clean 50% edge tuck!)
         val bView = inflater.inflate(R.layout.overlay_bubble, null)
         bubbleView = bView
-        bubbleAvatar = bView.findViewById(R.id.bubbleAvatar)
+        bubbleContainer = bView.findViewById(R.id.bubbleContainer)
         tvUnreadBadge = bView.findViewById(R.id.tvUnreadBadge)
 
         bubbleParams = WindowManager.LayoutParams(
@@ -216,6 +301,7 @@ class BubbleOverlayService : Service(),
             bubbleTotalPx,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
@@ -230,10 +316,17 @@ class BubbleOverlayService : Service(),
             context = this,
             windowManager = windowManager,
             bubbleView = bView,
+            bubbleContainer = bubbleContainer,
             bubbleParams = bubbleParams,
             callbacks = object : BubblePhysicsController.Callbacks {
                 override fun onBubbleClicked() {
-                    if (isPanelExpanded) collapsePanel() else expandPanel()
+                    if (isAwaitingFilePicker) {
+                        recoverFromStuckFilePicker()
+                    } else if (isPanelExpanded) {
+                        collapsePanel()
+                    } else {
+                        expandPanel()
+                    }
                 }
 
                 override fun onDragStarted() {
@@ -257,14 +350,13 @@ class BubbleOverlayService : Service(),
         try {
             windowManager.addView(bView, bubbleParams)
             isBubbleAttached = true
-            physicsController?.applySavedPositionRatio()
-            physicsController?.scheduleIdleDim()
+            physicsController?.applySavedPositionRatio(tuckImmediately = style.autoTuckOnCollapse)
         } catch (_: Exception) {
             stopSelf()
             return
         }
 
-        // 2. Dismiss target window
+        // Window 2: Magnetic dismiss X target
         val dView = inflater.inflate(R.layout.overlay_dismiss, null)
         dismissView = dView
         dismissTarget = dView.findViewById(R.id.dismissTarget)
@@ -281,12 +373,15 @@ class BubbleOverlayService : Service(),
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         }
 
-        // 3. Chat panel window
+        // Window 3: Chat panel (NO FLAG_LAYOUT_NO_LIMITS so IME resizing always works properly!)
         val pView = inflater.inflate(R.layout.overlay_panel, null) as BackAwareFrameLayout
         panelView = pView
         panelCard = pView.findViewById(R.id.panelCard)
         tvPanelTitle = pView.findViewById(R.id.tvPanelTitle)
+        btnPanelPin = pView.findViewById(R.id.btnPanelPin)
+        btnPanelSidebar = pView.findViewById(R.id.btnPanelSidebar)
         panelProgress = pView.findViewById(R.id.panelProgress)
+        channelTabScroll = pView.findViewById(R.id.channelTabScroll)
         channelTabContainer = pView.findViewById(R.id.channelTabContainer)
         webViewContainer = pView.findViewById(R.id.webViewContainer)
 
@@ -302,6 +397,11 @@ class BubbleOverlayService : Service(),
             }
         }
 
+        btnPanelSidebar?.setOnClickListener { toggleDiscordSidebarHot() }
+        btnPanelPin?.setOnClickListener { togglePinCurrentChannel() }
+        pView.findViewById<ImageButton>(R.id.btnPanelPinnedList).setOnClickListener { anchor ->
+            showPinnedChannelsPopup(anchor)
+        }
         pView.findViewById<ImageButton>(R.id.btnPanelReload).setOnClickListener {
             webEngine?.reload()
         }
@@ -311,10 +411,6 @@ class BubbleOverlayService : Service(),
                 Intent(this, BubbleCustomizeActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
-        }
-        pView.findViewById<ImageButton>(R.id.btnPanelExternal).setOnClickListener {
-            val url = "https://discord.com$currentPath"
-            ExternalLinkProxyActivity.launch(this, url)
         }
         pView.findViewById<ImageButton>(R.id.btnPanelMinimize).setOnClickListener {
             collapsePanel()
@@ -329,6 +425,7 @@ class BubbleOverlayService : Service(),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
+            @Suppress("DEPRECATION")
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -336,10 +433,12 @@ class BubbleOverlayService : Service(),
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(pView) { _, insets ->
-            val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val imeBottom = imeInsets.bottom
-            if (imeBottom != currentImeBottomPx) {
-                currentImeBottomPx = imeBottom
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val sysBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            val changed = (imeBottom != currentImeBottomPx) || (sysBottom != currentSystemBarBottomPx)
+            currentImeBottomPx = imeBottom
+            currentSystemBarBottomPx = sysBottom
+            if (changed && isPanelExpanded && !isAwaitingFilePicker) {
                 updatePanelGeometry()
             }
             insets
@@ -357,8 +456,100 @@ class BubbleOverlayService : Service(),
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
-        engine.loadLastOrHome()
+        engine.loadStartupChannelOrHome()
         engine.setPanelVisible(false)
+    }
+
+    private fun toggleDiscordSidebarHot() {
+        val next = AppPrefs.discordUiConfig.copy(
+            focusChatOnly = !AppPrefs.discordUiConfig.focusChatOnly
+        )
+        AppPrefs.discordUiConfig = next
+        webEngine?.applyDynamicUiCssNow()
+        updateHeaderIconsState()
+        Toast.makeText(
+            themedContext,
+            if (next.focusChatOnly) R.string.msg_sidebar_hidden else R.string.msg_sidebar_shown,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun togglePinCurrentChannel() {
+        val engine = webEngine ?: return
+        engine.queryCurrentChannelInfo { info ->
+            val url = info?.url ?: PinnedChannelStore.normalizeDiscordChannelUrl(currentPath)
+            val title = info?.title ?: PinnedChannelStore.cleanTitle(tvPanelTitle?.text?.toString())
+            if (url == null) {
+                Toast.makeText(themedContext, R.string.msg_pin_invalid_url, Toast.LENGTH_SHORT).show()
+                return@queryCurrentChannelInfo
+            }
+            val nowPinned = PinnedChannelStore.togglePin(url, title, info?.iconUrl)
+            updateHeaderIconsState()
+            renderChannelTabs()
+            Toast.makeText(
+                themedContext,
+                if (nowPinned) getString(R.string.msg_channel_pinned, title)
+                else getString(R.string.msg_channel_unpinned, title),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun showPinnedChannelsPopup(anchor: View) {
+        val popup = PopupMenu(themedContext, anchor)
+        val pinned = PinnedChannelStore.getAll()
+        pinned.forEachIndexed { index, ch ->
+            val label = if (ch.isDefault) "★ ${ch.name}" else ch.name
+            popup.menu.add(Menu.NONE, 100 + index, index, label)
+        }
+        val manageId = 9001
+        val browserId = 9002
+        popup.menu.add(Menu.NONE, manageId, 900, getString(R.string.menu_manage_pinned))
+        popup.menu.add(Menu.NONE, browserId, 901, getString(R.string.overlay_open_browser))
+
+        popup.setOnMenuItemClickListener { item ->
+            when {
+                item.itemId == manageId -> {
+                    collapsePanel()
+                    startActivity(
+                        Intent(this, PinnedChannelsActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    true
+                }
+                item.itemId == browserId -> {
+                    ExternalLinkProxyActivity.launch(this, "https://discord.com$currentPath")
+                    true
+                }
+                item.itemId >= 100 -> {
+                    val ch = pinned.getOrNull(item.itemId - 100)
+                    if (ch != null) {
+                        switchToChannelPath(ch.path, ch.name, null)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
+    }
+
+    private fun updateHeaderIconsState() {
+        val pinned = PinnedChannelStore.isPinned(currentPath)
+        btnPanelPin?.setImageResource(if (pinned) R.drawable.ic_pin else R.drawable.ic_pin_outline)
+        btnPanelPin?.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(
+                themedContext,
+                if (pinned) R.color.brand_primary else R.color.overlay_text_muted
+            )
+        )
+        val focusOnly = AppPrefs.discordUiConfig.focusChatOnly
+        btnPanelSidebar?.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(
+                themedContext,
+                if (focusOnly) R.color.brand_secondary else R.color.overlay_text_muted
+            )
+        )
     }
 
     override fun onStyleChanged() {
@@ -367,7 +558,7 @@ class BubbleOverlayService : Service(),
 
     private fun applyStyleHotReload() {
         val style = AppPrefs.styleConfig
-        bubbleAvatar?.applyStyle(style)
+        bubbleContainer?.applyStyle(style)
 
         val newSize = computeBubbleWindowPx(style)
         if (isBubbleAttached && bubbleView != null) {
@@ -379,12 +570,18 @@ class BubbleOverlayService : Service(),
             }
         }
 
-        physicsController?.updateStyle(style)
+        if (!isPanelExpanded) {
+            physicsController?.updateStyle(style)
+        }
         renderUnreadBadge(style)
+        updateHeaderIconsState()
 
         panelCard?.alpha = style.panelAlphaPercent / 100f
+        channelTabScroll?.visibility = if (AppPrefs.tabBarMode == TabBarMode.HIDDEN) View.GONE else View.VISIBLE
+        renderChannelTabs()
         updatePanelGeometry()
         webEngine?.applyCompactCssNow()
+        webEngine?.applyDynamicUiCssNow()
     }
 
     private fun updatePanelGeometry() {
@@ -393,29 +590,40 @@ class BubbleOverlayService : Service(),
         val bounds = OemCompatibilityHelper.getSafeScreenBounds(this)
         val isLandscape = bounds.totalWidth > bounds.totalHeight
 
-        val widthPct = if (isLandscape) (style.panelWidthPercent.coerceAtMost(72)) else style.panelWidthPercent
+        // Always keep bottom inset synchronized with active IME so input never sinks behind keyboard
+        val activeBottomInset = maxOf(currentImeBottomPx, currentSystemBarBottomPx)
+        val basePad = OemCompatibilityHelper.dpToPx(this, 6)
+        pView.setPadding(
+            basePad,
+            basePad,
+            basePad,
+            if (currentImeBottomPx > 0) activeBottomInset + basePad else basePad
+        )
+
+        val widthPct = if (isLandscape) style.panelWidthPercent.coerceAtMost(72) else style.panelWidthPercent
         val desiredW = (bounds.usableWidth * widthPct / 100f).toInt().coerceAtLeast(
             OemCompatibilityHelper.dpToPx(this, 260)
         )
-        val availableHeight = (bounds.usableHeight - currentImeBottomPx).coerceAtLeast(
+
+        val availableH = (bounds.totalHeight - bounds.safeTop - activeBottomInset).coerceAtLeast(
             OemCompatibilityHelper.dpToPx(this, 220)
         )
         val desiredH = if (currentImeBottomPx > 0) {
-            (availableHeight * 0.94f).toInt().coerceAtLeast(OemCompatibilityHelper.dpToPx(this, 220))
+            (availableH * 0.96f).toInt().coerceAtLeast(OemCompatibilityHelper.dpToPx(this, 220))
         } else {
-            val hPct = if (isLandscape) (style.panelHeightPercent.coerceAtLeast(78)) else style.panelHeightPercent
-            (availableHeight * hPct / 100f).toInt().coerceAtLeast(OemCompatibilityHelper.dpToPx(this, 280))
+            val hPct = if (isLandscape) style.panelHeightPercent.coerceAtLeast(78) else style.panelHeightPercent
+            (availableH * hPct / 100f).toInt().coerceAtLeast(OemCompatibilityHelper.dpToPx(this, 280))
         }
 
         panelParams.width = desiredW.coerceAtMost(bounds.usableWidth)
-        panelParams.height = desiredH.coerceAtMost(availableHeight)
+        panelParams.height = desiredH.coerceAtMost(availableH)
         panelParams.gravity = if (currentImeBottomPx > 0) {
             Gravity.TOP or Gravity.CENTER_HORIZONTAL
         } else {
             Gravity.CENTER
         }
         panelParams.y = if (currentImeBottomPx > 0) {
-            bounds.safeTop + OemCompatibilityHelper.dpToPx(this, 6)
+            bounds.safeTop + OemCompatibilityHelper.dpToPx(this, 4)
         } else {
             0
         }
@@ -430,10 +638,13 @@ class BubbleOverlayService : Service(),
 
     private fun expandPanel() {
         val pView = panelView ?: return
-        if (isPanelExpanded) return
+        if (isPanelExpanded) {
+            pView.visibility = View.VISIBLE
+            updatePanelGeometry()
+            return
+        }
         isPanelExpanded = true
 
-        currentImeBottomPx = 0
         updatePanelGeometry()
 
         if (!isPanelAttached) {
@@ -449,13 +660,14 @@ class BubbleOverlayService : Service(),
         pView.alpha = 0f
         pView.scaleX = 0.94f
         pView.scaleY = 0.94f
-        pView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).start()
+        pView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).start()
 
         bubbleView?.visibility = View.GONE
         webEngine?.setPanelVisible(true)
         unreadCount = 0
         hasUnreadDot = false
         renderUnreadBadge(AppPrefs.styleConfig)
+        updateHeaderIconsState()
     }
 
     private fun collapsePanel() {
@@ -465,24 +677,17 @@ class BubbleOverlayService : Service(),
         currentImeBottomPx = 0
 
         webEngine?.setPanelVisible(false)
-        pView.animate()
-            .alpha(0f)
-            .scaleX(0.94f)
-            .scaleY(0.94f)
-            .setDuration(140L)
-            .withEndAction {
-                if (!isPanelExpanded && isPanelAttached) {
-                    try {
-                        windowManager.removeView(pView)
-                    } catch (_: Exception) {
-                    }
-                    isPanelAttached = false
-                }
+        pView.visibility = View.GONE
+        if (isPanelAttached) {
+            try {
+                windowManager.removeView(pView)
+            } catch (_: Exception) {
             }
-            .start()
+            isPanelAttached = false
+        }
 
         bubbleView?.visibility = View.VISIBLE
-        physicsController?.wakeUpAlpha()
+        physicsController?.onPanelCollapsed()
     }
 
     private fun showDismissTarget() {
@@ -498,7 +703,7 @@ class BubbleOverlayService : Service(),
         dismissTarget?.setHot(false)
         dView.alpha = 0f
         dView.translationY = 40f
-        dView.animate().alpha(1f).translationY(0f).setDuration(160L).start()
+        dView.animate().alpha(1f).translationY(0f).setDuration(140L).start()
     }
 
     private fun hideDismissTarget() {
@@ -507,7 +712,7 @@ class BubbleOverlayService : Service(),
         dView.animate()
             .alpha(0f)
             .translationY(40f)
-            .setDuration(140L)
+            .setDuration(120L)
             .withEndAction {
                 if (isDismissAttached) {
                     try {
@@ -534,43 +739,110 @@ class BubbleOverlayService : Service(),
         }
     }
 
+    private fun switchToChannelPath(path: String, title: String, notifId: String?) {
+        currentPath = path
+        val idx = recentChannels.indexOfFirst { it.path == path }
+        if (idx >= 0) {
+            recentChannels[idx] = recentChannels[idx].copy(unreadCount = 0, hasUnreadDot = false)
+        }
+        if (!notifId.isNullOrBlank()) {
+            webEngine?.triggerNotificationClick(notifId)
+        } else {
+            webEngine?.navigateToChannelPath(path)
+        }
+        tvPanelTitle?.text = PinnedChannelStore.cleanTitle(title)
+        updateHeaderIconsState()
+        renderChannelTabs()
+        if (isPanelExpanded) {
+            updatePanelGeometry()
+        }
+    }
+
     private fun renderChannelTabs() {
+        val scroll = channelTabScroll ?: return
         val container = channelTabContainer ?: return
+        val mode = AppPrefs.tabBarMode
+
+        if (mode == TabBarMode.HIDDEN) {
+            scroll.visibility = View.GONE
+            return
+        }
+        scroll.visibility = View.VISIBLE
         container.removeAllViews()
+
         val accent = ContextCompat.getColor(themedContext, R.color.brand_primary)
         val idleTint = 0xFF2F3136.toInt()
+        val pinnedList = PinnedChannelStore.getAll()
+        val pinnedPaths = pinnedList.map { it.path }.toSet()
 
-        for (channel in recentChannels) {
+        // 1. Pinned channels first
+        for (ch in pinnedList) {
             val tabView = inflater.inflate(R.layout.item_channel_tab, container, false)
+            val ivPin = tabView.findViewById<ImageView>(R.id.ivTabPin)
             val dot = tabView.findViewById<View>(R.id.tabDot)
             val title = tabView.findViewById<TextView>(R.id.tvTabTitle)
-            title.text = channel.title
-            dot.visibility = if (channel.hasUnreadDot || channel.unreadCount > 0) View.VISIBLE else View.GONE
-            val isActive = channel.path == currentPath
-            tabView.backgroundTintList = ColorStateList.valueOf(if (isActive) accent else idleTint)
+            val btnClose = tabView.findViewById<ImageButton>(R.id.btnCloseTab)
+
+            ivPin.visibility = View.VISIBLE
+            btnClose.visibility = View.GONE
+            val dynamicMatch = recentChannels.firstOrNull { it.path == ch.path }
+            dot.visibility = if (dynamicMatch?.hasUnreadDot == true || (dynamicMatch?.unreadCount ?: 0) > 0) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            title.text = PinnedChannelStore.cleanTitle(ch.name)
+            tabView.backgroundTintList = ColorStateList.valueOf(if (ch.path == currentPath) accent else idleTint)
 
             tabView.setOnClickListener {
-                currentPath = channel.path
-                val idx = recentChannels.indexOfFirst { it.path == channel.path }
-                if (idx >= 0) {
-                    recentChannels[idx] = recentChannels[idx].copy(unreadCount = 0, hasUnreadDot = false)
-                }
-                if (!channel.lastNotificationId.isNullOrBlank()) {
-                    webEngine?.triggerNotificationClick(channel.lastNotificationId)
-                } else {
-                    webEngine?.navigateToChannelPath(channel.path)
-                }
-                tvPanelTitle?.text = channel.title
+                switchToChannelPath(ch.path, ch.name, dynamicMatch?.lastNotificationId)
+            }
+            tabView.setOnLongClickListener {
+                PinnedChannelStore.removeById(ch.id)
+                updateHeaderIconsState()
                 renderChannelTabs()
+                Toast.makeText(
+                    themedContext,
+                    getString(R.string.msg_channel_unpinned, ch.name),
+                    Toast.LENGTH_SHORT
+                ).show()
+                true
             }
             container.addView(tabView)
+        }
+
+        // 2. Dynamic tabs (if mode == ALL)
+        if (mode == TabBarMode.ALL) {
+            for (ch in recentChannels) {
+                if (ch.path in pinnedPaths) continue
+                val tabView = inflater.inflate(R.layout.item_channel_tab, container, false)
+                val ivPin = tabView.findViewById<ImageView>(R.id.ivTabPin)
+                val dot = tabView.findViewById<View>(R.id.tabDot)
+                val title = tabView.findViewById<TextView>(R.id.tvTabTitle)
+                val btnClose = tabView.findViewById<ImageButton>(R.id.btnCloseTab)
+
+                ivPin.visibility = View.GONE
+                btnClose.visibility = View.VISIBLE
+                dot.visibility = if (ch.hasUnreadDot || ch.unreadCount > 0) View.VISIBLE else View.GONE
+                title.text = PinnedChannelStore.cleanTitle(ch.title)
+                tabView.backgroundTintList = ColorStateList.valueOf(if (ch.path == currentPath) accent else idleTint)
+
+                tabView.setOnClickListener {
+                    switchToChannelPath(ch.path, ch.title, ch.lastNotificationId)
+                }
+                btnClose.setOnClickListener {
+                    recentChannels.removeAll { it.path == ch.path }
+                    renderChannelTabs()
+                }
+                container.addView(tabView)
+            }
         }
     }
 
     private fun upsertRecentChannel(path: String, title: String, channelId: String, notifId: String? = null, markUnread: Boolean = false) {
         if (!path.startsWith("/channels")) return
         val existingIdx = recentChannels.indexOfFirst { it.path == path }
-        val cleanTitle = title.ifBlank { getString(R.string.overlay_title_discord) }
+        val cleanTitle = PinnedChannelStore.cleanTitle(title)
         val entry = if (existingIdx >= 0) {
             val old = recentChannels.removeAt(existingIdx)
             old.copy(
@@ -593,7 +865,6 @@ class BubbleOverlayService : Service(),
             )
         }
 
-        // Keep home pinned first, most recent next
         if (entry.path == "/channels/@me") {
             recentChannels.add(0, entry)
         } else {
@@ -617,8 +888,9 @@ class BubbleOverlayService : Service(),
     override fun onRouteChanged(path: String, channelId: String, title: String, isAppReady: Boolean) {
         if (path.startsWith("/channels")) {
             currentPath = path
-            tvPanelTitle?.text = title.ifBlank { getString(R.string.overlay_title_discord) }
+            tvPanelTitle?.text = PinnedChannelStore.cleanTitle(title)
             upsertRecentChannel(path, title, channelId)
+            updateHeaderIconsState()
         }
     }
 
@@ -644,12 +916,17 @@ class BubbleOverlayService : Service(),
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        physicsController?.applySavedPositionRatio()
-        updatePanelGeometry()
+        physicsController?.onConfigurationRotated()
+        if (isPanelExpanded && !isAwaitingFilePicker) {
+            updatePanelGeometry()
+        }
     }
 
     override fun onDestroy() {
         CordBubbleApp.instance.unregisterStyleListener(this)
+        if (CordBubbleApp.instance.activeFilePickerListener === this) {
+            CordBubbleApp.instance.activeFilePickerListener = null
+        }
         CordBubbleApp.instance.isOverlayServiceRunning = false
         physicsController?.destroy()
         physicsController = null
@@ -677,7 +954,7 @@ class BubbleOverlayService : Service(),
     }
 
     private fun computeBubbleWindowPx(style: BubbleStyleConfig): Int {
-        return OemCompatibilityHelper.dpToPx(this, style.sizeDp + 10)
+        return OemCompatibilityHelper.dpToPx(this, style.sizeDp + 8)
     }
 
     companion object {
@@ -687,6 +964,7 @@ class BubbleOverlayService : Service(),
         const val ACTION_TOGGLE_PANEL = "com.cordbubble.app.action.TOGGLE_PANEL"
         const val ACTION_RELOAD_STYLE = "com.cordbubble.app.action.RELOAD_STYLE"
         const val ACTION_RELOAD_WEB = "com.cordbubble.app.action.RELOAD_WEB"
+        const val ACTION_HIBERNATE_RAM = "com.cordbubble.app.action.HIBERNATE_RAM"
         const val ACTION_OPEN_CHANNEL = "com.cordbubble.app.action.OPEN_CHANNEL"
         const val EXTRA_NOTIF_ID = "extra_notif_id"
         const val EXTRA_CHANNEL_PATH = "extra_channel_path"
@@ -708,13 +986,21 @@ class BubbleOverlayService : Service(),
             try {
                 context.startService(intent)
             } catch (_: Exception) {
-                // Fallback direct listener notification already handled in CordBubbleApp
             }
         }
 
         fun reloadWeb(context: Context) {
             if (!CordBubbleApp.instance.isOverlayServiceRunning) return
             val intent = Intent(context, BubbleOverlayService::class.java).setAction(ACTION_RELOAD_WEB)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+            }
+        }
+
+        fun flushRam(context: Context) {
+            if (!CordBubbleApp.instance.isOverlayServiceRunning) return
+            val intent = Intent(context, BubbleOverlayService::class.java).setAction(ACTION_HIBERNATE_RAM)
             try {
                 context.startService(intent)
             } catch (_: Exception) {

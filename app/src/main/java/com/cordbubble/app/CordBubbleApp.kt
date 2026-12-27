@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.cordbubble.app.config.AppPrefs
+import com.cordbubble.app.core.prefs.PinnedChannelStore
 import java.util.concurrent.CopyOnWriteArraySet
 
 class CordBubbleApp : Application() {
@@ -13,15 +14,24 @@ class CordBubbleApp : Application() {
         fun onStyleChanged()
     }
 
+    interface FilePickerBridgeListener {
+        fun onFilePickerOpened()
+        fun onFilePickerClosed()
+    }
+
     private val styleListeners = CopyOnWriteArraySet<StyleChangeListener>()
 
     @Volatile
     var isOverlayServiceRunning: Boolean = false
 
+    @Volatile
+    var activeFilePickerListener: FilePickerBridgeListener? = null
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         AppPrefs.init(this)
+        PinnedChannelStore.init(this)
         createNotificationChannels()
     }
 
@@ -37,6 +47,14 @@ class CordBubbleApp : Application() {
         for (listener in styleListeners) {
             listener.onStyleChanged()
         }
+    }
+
+    fun notifyFilePickerOpened() {
+        activeFilePickerListener?.onFilePickerOpened()
+    }
+
+    fun notifyFilePickerClosed() {
+        activeFilePickerListener?.onFilePickerClosed()
     }
 
     private fun createNotificationChannels() {

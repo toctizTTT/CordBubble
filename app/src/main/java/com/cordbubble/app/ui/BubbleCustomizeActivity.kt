@@ -2,6 +2,7 @@ package com.cordbubble.app.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.MotionEvent
@@ -12,10 +13,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
+import com.cordbubble.app.compat.InsetUtils
 import com.cordbubble.app.compat.OemCompatibilityHelper
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.config.BubbleShape
 import com.cordbubble.app.config.BubbleStyleConfig
+import com.cordbubble.app.config.DiscordInnerTheme
+import com.cordbubble.app.config.DiscordUiConfig
+import com.cordbubble.app.config.MessageDensity
 import com.cordbubble.app.databinding.ActivityBubbleCustomizeBinding
 import com.cordbubble.app.service.BubbleOverlayService
 
@@ -23,6 +28,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityBubbleCustomizeBinding
     private var currentConfig: BubbleStyleConfig = BubbleStyleConfig()
+    private var currentUiConfig: DiscordUiConfig = DiscordUiConfig()
     private var isBindingControls = false
 
     private val pickAvatarLauncher = registerForActivityResult(
@@ -42,11 +48,19 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding = ActivityBubbleCustomizeBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        InsetUtils.applySystemBarInsets(
+            activity = this,
+            topView = binding.topBar,
+            bottomView = binding.scrollBody
+        )
+
         currentConfig = AppPrefs.styleConfig
+        currentUiConfig = AppPrefs.discordUiConfig
 
         binding.btnBack.setOnClickListener { finish() }
         binding.btnResetAll.setOnClickListener {
             currentConfig = BubbleStyleConfig(customAvatarPath = currentConfig.customAvatarPath)
+            currentUiConfig = DiscordUiConfig()
             syncControlsFromConfig()
             commitAndHotReload(showToast = true)
         }
@@ -60,6 +74,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         setupColorSwatches()
         setupAvatarButtons()
         setupSlidersAndSwitches()
+        setupDiscordUiControls()
         syncControlsFromConfig()
     }
 
@@ -94,7 +109,7 @@ class BubbleCustomizeActivity : AppCompatActivity() {
                         .scaleY(1f)
                         .translationX(0f)
                         .translationY(0f)
-                        .setDuration(260L)
+                        .setDuration(240L)
                         .start()
                     true
                 }
@@ -121,6 +136,11 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         }
         binding.btnPresetGaming.setOnClickListener {
             currentConfig = BubbleStyleConfig.presetGaming(currentConfig.customAvatarPath)
+            currentUiConfig = currentUiConfig.copy(
+                innerTheme = DiscordInnerTheme.AMOLED_BLACK,
+                gamingLiteCss = true,
+                focusChatOnly = true
+            )
             syncControlsFromConfig()
             commitAndHotReload(showToast = false)
         }
@@ -203,6 +223,24 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.sliderIdleAlpha.addOnChangeListener { _, value, fromUser ->
             if (fromUser && !isBindingControls) updateConfig { it.copy(idleAlphaPercent = value.toInt()) }
         }
+        binding.switchAutoTuck.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateConfig { it.copy(autoTuckOnCollapse = checked) }
+        }
+        binding.sliderEdgeTuck.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && !isBindingControls) updateConfig { it.copy(edgeTuckPercent = value.toInt()) }
+        }
+        binding.chipGroupDimDelay.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            val delay = when (checkedIds.first()) {
+                R.id.chipDim500 -> 500L
+                R.id.chipDim2000 -> 2000L
+                R.id.chipDim4000 -> 4000L
+                R.id.chipDimOff -> -1L
+                else -> 800L
+            }
+            updateConfig { it.copy(idleDimDelayMs = delay) }
+        }
+
         binding.sliderPanelWidth.addOnChangeListener { _, value, fromUser ->
             if (fromUser && !isBindingControls) updateConfig { it.copy(panelWidthPercent = value.toInt()) }
         }
@@ -230,6 +268,49 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupDiscordUiControls() {
+        binding.chipGroupInnerTheme.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            val theme = when (checkedIds.first()) {
+                R.id.chipThemeAmoled -> DiscordInnerTheme.AMOLED_BLACK
+                R.id.chipThemeSoftDark -> DiscordInnerTheme.SOFT_DARK
+                R.id.chipThemeMidnight -> DiscordInnerTheme.MIDNIGHT
+                else -> DiscordInnerTheme.DEFAULT
+            }
+            updateUiConfig { it.copy(innerTheme = theme) }
+        }
+        binding.sliderFontScale.addOnChangeListener { _, value, fromUser ->
+            if (fromUser && !isBindingControls) updateUiConfig { it.copy(messageFontScalePercent = value.toInt()) }
+        }
+        binding.chipGroupDensity.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingControls || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            val density = when (checkedIds.first()) {
+                R.id.chipDensityCompact -> MessageDensity.COMPACT
+                R.id.chipDensityComfortable -> MessageDensity.COMFORTABLE
+                else -> MessageDensity.BALANCED
+            }
+            updateUiConfig { it.copy(messageDensity = density) }
+        }
+        binding.switchFocusChatOnly.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(focusChatOnly = checked) }
+        }
+        binding.switchHideDiscordHeader.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(hideDiscordHeader = checked) }
+        }
+        binding.switchHideMsgAvatars.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(hideMessageAvatars = checked) }
+        }
+        binding.switchCompactMedia.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(compactMediaEmbeds = checked) }
+        }
+        binding.switchGamingLiteCss.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(gamingLiteCss = checked) }
+        }
+        binding.switchSyncInputAccent.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingControls) updateUiConfig { it.copy(syncInputAccent = checked) }
+        }
+    }
+
     private fun updateConfig(transform: (BubbleStyleConfig) -> BubbleStyleConfig) {
         currentConfig = transform(currentConfig).clamped()
         updateLabels()
@@ -237,21 +318,43 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         commitAndHotReload(showToast = false)
     }
 
+    private fun updateUiConfig(transform: (DiscordUiConfig) -> DiscordUiConfig) {
+        currentUiConfig = transform(currentUiConfig).clamped()
+        updateLabels()
+        renderInnerChatPreview()
+        commitAndHotReload(showToast = false)
+    }
+
     private fun syncControlsFromConfig() {
         isBindingControls = true
         val c = currentConfig.clamped()
-        val chipId = when (c.shape) {
-            BubbleShape.SQUIRCLE -> R.id.chipShapeSquircle
-            BubbleShape.ROUNDED -> R.id.chipShapeRounded
-            BubbleShape.HEXAGON -> R.id.chipShapeHexagon
-            BubbleShape.CIRCLE -> R.id.chipShapeCircle
-        }
-        binding.chipGroupShape.check(chipId)
+        val u = currentUiConfig.clamped()
+
+        binding.chipGroupShape.check(
+            when (c.shape) {
+                BubbleShape.SQUIRCLE -> R.id.chipShapeSquircle
+                BubbleShape.ROUNDED -> R.id.chipShapeRounded
+                BubbleShape.HEXAGON -> R.id.chipShapeHexagon
+                BubbleShape.CIRCLE -> R.id.chipShapeCircle
+            }
+        )
 
         binding.sliderBubbleSize.value = c.sizeDp.toFloat()
         binding.sliderBorderWidth.value = c.borderWidthDp.toFloat()
         binding.sliderActiveAlpha.value = c.activeAlphaPercent.toFloat()
         binding.sliderIdleAlpha.value = c.idleAlphaPercent.toFloat()
+        binding.switchAutoTuck.isChecked = c.autoTuckOnCollapse
+        binding.sliderEdgeTuck.value = c.edgeTuckPercent.toFloat()
+        binding.chipGroupDimDelay.check(
+            when (c.idleDimDelayMs) {
+                500L -> R.id.chipDim500
+                2000L -> R.id.chipDim2000
+                4000L -> R.id.chipDim4000
+                -1L -> R.id.chipDimOff
+                else -> R.id.chipDim800
+            }
+        )
+
         binding.sliderPanelWidth.value = c.panelWidthPercent.toFloat()
         binding.sliderPanelHeight.value = c.panelHeightPercent.toFloat()
         binding.sliderPanelAlpha.value = c.panelAlphaPercent.toFloat()
@@ -262,25 +365,53 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.switchBadge.isChecked = c.showUnreadBadge
         binding.switchHaptic.isChecked = c.hapticFeedback
 
+        // Discord inner UI controls
+        binding.chipGroupInnerTheme.check(
+            when (u.innerTheme) {
+                DiscordInnerTheme.AMOLED_BLACK -> R.id.chipThemeAmoled
+                DiscordInnerTheme.SOFT_DARK -> R.id.chipThemeSoftDark
+                DiscordInnerTheme.MIDNIGHT -> R.id.chipThemeMidnight
+                DiscordInnerTheme.DEFAULT -> R.id.chipThemeDefault
+            }
+        )
+        binding.sliderFontScale.value = u.messageFontScalePercent.toFloat()
+        binding.chipGroupDensity.check(
+            when (u.messageDensity) {
+                MessageDensity.COMPACT -> R.id.chipDensityCompact
+                MessageDensity.COMFORTABLE -> R.id.chipDensityComfortable
+                MessageDensity.BALANCED -> R.id.chipDensityBalanced
+            }
+        )
+        binding.switchFocusChatOnly.isChecked = u.focusChatOnly
+        binding.switchHideDiscordHeader.isChecked = u.hideDiscordHeader
+        binding.switchHideMsgAvatars.isChecked = u.hideMessageAvatars
+        binding.switchCompactMedia.isChecked = u.compactMediaEmbeds
+        binding.switchGamingLiteCss.isChecked = u.gamingLiteCss
+        binding.switchSyncInputAccent.isChecked = u.syncInputAccent
+
         isBindingControls = false
         updateLabels()
         renderPreview()
+        renderInnerChatPreview()
     }
 
     private fun updateLabels() {
         val c = currentConfig
+        val u = currentUiConfig
         binding.tvBubbleSize.text = getString(R.string.label_bubble_size, c.sizeDp)
         binding.tvBorderWidth.text = getString(R.string.label_border_width, c.borderWidthDp)
         binding.tvActiveAlpha.text = getString(R.string.label_bubble_alpha, c.activeAlphaPercent)
         binding.tvIdleAlpha.text = getString(R.string.label_idle_alpha, c.idleAlphaPercent)
+        binding.tvEdgeTuck.text = getString(R.string.label_edge_tuck, c.edgeTuckPercent)
         binding.tvPanelWidth.text = getString(R.string.label_panel_width, c.panelWidthPercent)
         binding.tvPanelHeight.text = getString(R.string.label_panel_height, c.panelHeightPercent)
         binding.tvPanelAlpha.text = getString(R.string.label_panel_alpha, c.panelAlphaPercent)
+        binding.tvFontScale.text = getString(R.string.label_font_scale, u.messageFontScalePercent)
     }
 
     private fun renderPreview() {
         val c = currentConfig
-        val px = OemCompatibilityHelper.dpToPx(this, c.sizeDp + 10)
+        val px = OemCompatibilityHelper.dpToPx(this, c.sizeDp + 8)
         val lp = binding.previewBubbleWrap.layoutParams
         lp.width = px
         lp.height = px
@@ -288,10 +419,49 @@ class BubbleCustomizeActivity : AppCompatActivity() {
         binding.previewBubbleWrap.alpha = c.activeAlphaPercent / 100f
         binding.previewBubble.applyStyle(c)
         binding.previewBadge.visibility = if (c.showUnreadBadge) View.VISIBLE else View.GONE
+        renderInnerChatPreview()
+    }
+
+    private fun renderInnerChatPreview() {
+        val u = currentUiConfig
+        val bgHex = when (u.innerTheme) {
+            DiscordInnerTheme.AMOLED_BLACK -> "#000000"
+            DiscordInnerTheme.SOFT_DARK -> "#18191C"
+            DiscordInnerTheme.MIDNIGHT -> "#0F172A"
+            DiscordInnerTheme.DEFAULT -> "#313338"
+        }
+        val inputHex = when (u.innerTheme) {
+            DiscordInnerTheme.AMOLED_BLACK -> "#111214"
+            DiscordInnerTheme.SOFT_DARK -> "#23252A"
+            DiscordInnerTheme.MIDNIGHT -> "#1E293B"
+            DiscordInnerTheme.DEFAULT -> "#383A40"
+        }
+        val radius = OemCompatibilityHelper.dpToPx(this, 12).toFloat()
+        binding.innerChatPreviewBox.background = GradientDrawable().apply {
+            setColor(Color.parseColor(bgHex))
+            cornerRadius = radius
+            setStroke(OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 1), Color.parseColor("#3F4147"))
+        }
+        binding.innerPreviewInput.background = GradientDrawable().apply {
+            setColor(Color.parseColor(inputHex))
+            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 8).toFloat()
+            if (u.syncInputAccent) {
+                setStroke(OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 1.5f), currentConfig.borderColorStart)
+            }
+        }
+        binding.innerPreviewAvatar.visibility = if (u.hideMessageAvatars) View.GONE else View.VISIBLE
+        binding.innerPreviewMessage.textSize = 13f * (u.messageFontScalePercent / 100f)
+        val padV = when (u.messageDensity) {
+            MessageDensity.COMPACT -> 0
+            MessageDensity.BALANCED -> OemCompatibilityHelper.dpToPx(this, 3)
+            MessageDensity.COMFORTABLE -> OemCompatibilityHelper.dpToPx(this, 7)
+        }
+        binding.innerPreviewMessage.setPadding(0, padV, 0, padV)
     }
 
     private fun commitAndHotReload(showToast: Boolean) {
         AppPrefs.styleConfig = currentConfig
+        AppPrefs.discordUiConfig = currentUiConfig
         CordBubbleApp.instance.notifyStyleChanged()
         BubbleOverlayService.reloadStyle(this)
         if (showToast) {

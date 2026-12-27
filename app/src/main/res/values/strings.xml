@@ -109,6 +109,76 @@
     <string name="overlay_open_browser">Mở trình duyệt</string>
     <string name="overlay_tab_home">Kênh chính</string>
     <string name="overlay_render_recovered">Đã tự khôi phục giao diện Discord</string>
+    <string name="notif_action_flush_ram">Xả RAM</string>
+    <string name="cd_close_tab">Đóng tab</string>
+    <string name="cd_toggle_sidebar">Bật/tắt thanh bên Discord</string>
+    <string name="cd_pin_channel">Ghim kênh hiện tại</string>
+    <string name="cd_pinned_list">Danh sách kênh đã ghim</string>
+    <string name="menu_manage_pinned">Quản lý kênh đã ghim</string>
+    <string name="msg_sidebar_hidden">Đã ẩn thanh bên — chỉ hiện khung chat</string>
+    <string name="msg_sidebar_shown">Đã hiện lại thanh bên Discord</string>
+    <string name="msg_channel_pinned">Đã ghim: %1$s</string>
+    <string name="msg_channel_unpinned">Đã bỏ ghim: %1$s</string>
+    <string name="msg_pin_invalid_url">Hãy mở một kênh hoặc DM hợp lệ trước khi ghim.</string>
+    <string name="msg_ram_flushed">Đã xả RAM WebView (ngủ đông tạm thời).</string>
+
+    <!-- Pinned Channels -->
+    <string name="pinned_title">Kênh đã ghim</string>
+    <string name="pinned_subtitle">Chọn sẵn DM / kênh hay nhắn để chuyển 1 chạm và chống tràn RAM khi chơi game.</string>
+    <string name="pinned_add_section">Thêm kênh bằng link Discord</string>
+    <string name="hint_channel_name">Tên ngắn (VD: Team Rank)</string>
+    <string name="hint_channel_url">https://discord.com/channels/...</string>
+    <string name="btn_add_pinned">Thêm kênh</string>
+    <string name="btn_manage_pinned">Kênh đã ghim</string>
+    <string name="btn_flush_ram">Xả RAM ngay</string>
+    <string name="pinned_empty">Chưa có kênh nào được ghim.\nMở kênh trong bong bóng rồi nhấn nút Ghim, hoặc dán link ở trên.</string>
+    <string name="pinned_default_badge">Mặc định</string>
+    <string name="btn_set_default">Đặt mặc định</string>
+    <string name="btn_rename">Đổi tên</string>
+    <string name="msg_pinned_added">Đã thêm kênh vào danh sách ghim!</string>
+    <string name="msg_pinned_invalid">Link phải thuộc dạng https://discord.com/channels/...</string>
+    <string name="msg_pinned_default_set">Đã đặt làm kênh khởi động mặc định!</string>
+    <string name="dialog_rename_title">Đổi tên kênh ghim</string>
+    <string name="btn_save">Lưu</string>
+    <string name="btn_cancel">Hủy</string>
+
+    <!-- Auto-Tuck & Dim (Patch v2) -->
+    <string name="label_auto_tuck">Tự ẩn 1 nửa vào mép khi đóng khung chat</string>
+    <string name="label_edge_tuck">Mức ẩn vào mép: %1$d%%</string>
+    <string name="label_dim_delay">Thời gian chờ làm mờ</string>
+    <string name="dim_delay_instant">Ngay (0.5s)</string>
+    <string name="dim_delay_fast">0.8s</string>
+    <string name="dim_delay_medium">2 giây</string>
+    <string name="dim_delay_slow">4 giây</string>
+    <string name="dim_delay_off">Tắt</string>
+
+    <!-- Tab Bar Mode -->
+    <string name="settings_tab_bar_section">Thanh Tab &amp; Kênh nhanh</string>
+    <string name="tab_mode_all">Hiện tất cả (Ghim + Tin mới)</string>
+    <string name="tab_mode_pinned">Chỉ hiện kênh đã ghim</string>
+    <string name="tab_mode_hidden">Ẩn hoàn toàn thanh Tab</string>
+
+    <!-- Discord Inner UI Customization -->
+    <string name="custom_discord_ui_section">Giao diện Discord bên trong</string>
+    <string name="label_inner_theme">Chủ đề nền Discord</string>
+    <string name="theme_default">Mặc định</string>
+    <string name="theme_amoled">AMOLED Đen</string>
+    <string name="theme_soft_dark">Xám dịu</string>
+    <string name="theme_midnight">Đêm xanh</string>
+    <string name="label_focus_chat_only">Chỉ hiện khung chat (ẩn Server &amp; kênh)</string>
+    <string name="label_font_scale">Cỡ chữ tin nhắn: %1$d%%</string>
+    <string name="label_message_density">Mật độ tin nhắn</string>
+    <string name="density_compact">Siêu gọn</string>
+    <string name="density_balanced">Vừa</string>
+    <string name="density_comfortable">Thoáng</string>
+    <string name="label_hide_discord_header">Ẩn thanh Header Discord Web</string>
+    <string name="label_hide_msg_avatars">Ẩn avatar cạnh tin nhắn</string>
+    <string name="label_compact_media">Thu gọn chiều cao ảnh / embed (220px)</string>
+    <string name="label_gaming_lite_css">Chế độ Siêu nhẹ Chơi game (Gaming Lite)</string>
+    <string name="label_sync_input_accent">Đồng bộ màu nhấn ô nhập tin</string>
+    <string name="preview_inner_chat_sample">Xin chào! Đang chuẩn bị vào trận 🚀</string>
+    <string name="preview_inner_chat_sender">Đồng đội</string>
+    <string name="preview_inner_input_hint">Nhắn #team-rank…</string>
 
     <!-- File / External Link Proxy -->
     <string name="chooser_pick_file">Chọn tệp gửi lên Discord</string>

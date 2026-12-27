@@ -12,6 +12,8 @@ import kotlin.math.max
 object AppPrefs {
     private const val PREFS_NAME = "cordbubble_prefs"
     private const val KEY_STYLE_JSON = "style_json"
+    private const val KEY_DISCORD_UI_JSON = "discord_ui_json"
+    private const val KEY_TAB_BAR_MODE = "tab_bar_mode"
     private const val KEY_POS_X_RATIO = "bubble_pos_x_ratio"
     private const val KEY_POS_Y_RATIO = "bubble_pos_y_ratio"
     private const val KEY_LOGGED_IN = "discord_logged_in"
@@ -37,8 +39,20 @@ object AppPrefs {
             prefs.edit().putString(KEY_STYLE_JSON, value.clamped().toJson()).apply()
         }
 
+    var discordUiConfig: DiscordUiConfig
+        get() = DiscordUiConfig.fromJson(prefs.getString(KEY_DISCORD_UI_JSON, null))
+        set(value) {
+            prefs.edit().putString(KEY_DISCORD_UI_JSON, value.clamped().toJson()).apply()
+        }
+
+    var tabBarMode: TabBarMode
+        get() = TabBarMode.fromKey(prefs.getString(KEY_TAB_BAR_MODE, TabBarMode.ALL.key))
+        set(value) {
+            prefs.edit().putString(KEY_TAB_BAR_MODE, value.key).apply()
+        }
+
     var bubblePosXRatio: Float
-        get() = prefs.getFloat(KEY_POS_X_RATIO, 0.96f).coerceIn(0f, 1f)
+        get() = prefs.getFloat(KEY_POS_X_RATIO, 1.0f).coerceIn(0f, 1f)
         set(value) {
             prefs.edit().putFloat(KEY_POS_X_RATIO, value.coerceIn(0f, 1f)).apply()
         }
@@ -88,6 +102,8 @@ object AppPrefs {
         }
 
     fun effectiveCompactCssEnabled(): Boolean = isCompactCssEnabled && !isSafeModeEnabled
+
+    fun effectiveDynamicUiEnabled(): Boolean = !isSafeModeEnabled
 
     fun saveCustomAvatarFromUri(context: Context, uri: Uri): String? {
         return try {

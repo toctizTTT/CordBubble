@@ -8,13 +8,16 @@
 
     <!-- Toolbar -->
     <LinearLayout
+        android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
         android:background="@color/bg_card"
         android:elevation="2dp"
         android:gravity="center_vertical"
+        android:minHeight="56dp"
         android:orientation="horizontal"
-        android:paddingHorizontal="8dp">
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="6dp">
 
         <ImageButton
             android:id="@+id/btnBack"
@@ -38,9 +41,11 @@
     </LinearLayout>
 
     <ScrollView
+        android:id="@+id/scrollBody"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:clipToPadding="false"
         android:padding="@dimen/screen_padding">
 
         <LinearLayout
@@ -89,6 +94,68 @@
                         android:text="@string/ram_hibernated"
                         android:textColor="@color/text_primary" />
                 </RadioGroup>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFlushRam"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/btn_flush_ram"
+                    app:icon="@drawable/ic_bolt" />
+            </LinearLayout>
+
+            <!-- Tab Bar & Pinned Channels -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/section_gap"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="@dimen/card_padding">
+
+                <TextView
+                    style="@style/CordBubble.SectionTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/settings_tab_bar_section" />
+
+                <RadioGroup
+                    android:id="@+id/rgTabBarMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp">
+
+                    <RadioButton
+                        android:id="@+id/rbTabAll"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/tab_mode_all"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbTabPinned"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/tab_mode_pinned"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbTabHidden"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/tab_mode_hidden"
+                        android:textColor="@color/text_primary" />
+                </RadioGroup>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnManagePinned"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/btn_manage_pinned"
+                    app:icon="@drawable/ic_pin" />
             </LinearLayout>
 
             <!-- Layout & Safe Mode -->

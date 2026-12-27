@@ -8,6 +8,7 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.cordbubble.app.R
+import com.cordbubble.app.compat.InsetUtils
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.databinding.ActivityLoginBinding
 import com.cordbubble.app.service.BubbleOverlayService
@@ -36,6 +37,13 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
         super.onCreate(savedInstanceState)
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        InsetUtils.applySystemBarInsets(
+            activity = this,
+            topView = binding.topBar,
+            bottomView = binding.loginWebContainer,
+            applyImeToBottom = true
+        )
 
         binding.btnBack.setOnClickListener { finish() }
         binding.btnConfirmDone.setOnClickListener {

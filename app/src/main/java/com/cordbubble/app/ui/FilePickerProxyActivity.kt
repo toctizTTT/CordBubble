@@ -1,6 +1,5 @@
 package com.cordbubble.app.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -12,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -27,22 +27,22 @@ class FilePickerProxyActivity : AppCompatActivity() {
         }
     }
 
-    private val singleMediaLauncher = registerForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        finishWithResult(uri?.let { arrayOf(it) })
-    }
-
     private val multipleMediaLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(10)
     ) { uris: List<Uri> ->
         finishWithResult(if (uris.isEmpty()) null else uris.toTypedArray())
     }
 
-    private val documentLauncher = registerForActivityResult(
+    private val openMultipleDocsLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        finishWithResult(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    private val legacyGetContentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+        if (result.resultCode != RESULT_OK || result.data == null) {
             finishWithResult(null)
             return@registerForActivityResult
         }
@@ -62,11 +62,12 @@ class FilePickerProxyActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (pendingCallback == null) {
+            CordBubbleApp.instance.notifyFilePickerClosed()
             finish()
             return
         }
 
-        // HyperOS/MIUI watchdog: avoid permanently hung WebView file chooser callback
+        // HyperOS/MIUI watchdog: prevent permanently hung WebView file chooser callback
         watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_TIMEOUT_MS)
 
         if (savedInstanceState == null) {
@@ -76,45 +77,41 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
     private fun launchPicker() {
         val acceptTypes = intent.getStringArrayExtra(EXTRA_ACCEPT_TYPES) ?: emptyArray()
-        val allowMultiple = intent.getBooleanExtra(EXTRA_ALLOW_MULTIPLE, false)
-        val normalizedTypes = acceptTypes.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val normalizedTypes = acceptTypes
+            .flatMap { it.split(',') }
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
 
-        val isImageOrVideoOnly = normalizedTypes.isNotEmpty() && normalizedTypes.all {
-            it.startsWith("image/") || it.startsWith("video/")
+        val wantsMediaOrEmpty = normalizedTypes.isEmpty() || normalizedTypes.all {
+            it == "*/*" || it.startsWith("image/") || it.startsWith("video/")
         }
 
         try {
             launchedPicker = true
-            if (isImageOrVideoOnly && ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(this)) {
+            if (wantsMediaOrEmpty && ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(this)) {
                 val mediaType = when {
-                    normalizedTypes.all { it.startsWith("image/") } ->
+                    normalizedTypes.isNotEmpty() && normalizedTypes.all { it.startsWith("image/") } ->
                         ActivityResultContracts.PickVisualMedia.ImageOnly
-                    normalizedTypes.all { it.startsWith("video/") } ->
+                    normalizedTypes.isNotEmpty() && normalizedTypes.all { it.startsWith("video/") } ->
                         ActivityResultContracts.PickVisualMedia.VideoOnly
                     else ->
                         ActivityResultContracts.PickVisualMedia.ImageAndVideo
                 }
-                val req = PickVisualMediaRequest(mediaType)
-                if (allowMultiple) {
-                    multipleMediaLauncher.launch(req)
-                } else {
-                    singleMediaLauncher.launch(req)
-                }
-            } else {
-                val docIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = if (normalizedTypes.size == 1 && normalizedTypes[0].contains('/')) {
-                        normalizedTypes[0]
-                    } else {
-                        "*/*"
-                    }
-                    if (normalizedTypes.size > 1) {
-                        putExtra(Intent.EXTRA_MIME_TYPES, normalizedTypes.toTypedArray())
-                    }
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                documentLauncher.launch(Intent.createChooser(docIntent, getString(R.string.chooser_pick_file)))
+                multipleMediaLauncher.launch(PickVisualMediaRequest(mediaType))
+                return
+            }
+
+            if (wantsMediaOrEmpty) {
+                // Smooth gallery/content fallback on older Android 9–10 OEMs without Photo Picker
+                launchLegacyGetContent(arrayOf("image/*", "video/*"))
+                return
+            }
+
+            val mimeFilter = normalizedTypes.filter { it.contains('/') }.ifEmpty { listOf("*/*") }
+            try {
+                openMultipleDocsLauncher.launch(mimeFilter.toTypedArray())
+            } catch (_: Exception) {
+                launchLegacyGetContent(mimeFilter.toTypedArray())
             }
         } catch (_: Exception) {
             Toast.makeText(this, R.string.msg_picker_failed, Toast.LENGTH_SHORT).show()
@@ -122,8 +119,24 @@ class FilePickerProxyActivity : AppCompatActivity() {
         }
     }
 
+    private fun launchLegacyGetContent(mimeTypes: Array<String>) {
+        val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
+            if (mimeTypes.size > 1) {
+                putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
+            }
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        legacyGetContentLauncher.launch(
+            Intent.createChooser(getContent, getString(R.string.chooser_pick_file))
+        )
+    }
+
     private fun finishWithResult(uris: Array<Uri>?) {
         watchdogHandler.removeCallbacks(watchdogRunnable)
+        // Step 1: deliver callback exactly once BEFORE closing activity / restoring overlay
         if (delivered.compareAndSet(false, true)) {
             val cb = pendingCallback
             pendingCallback = null
@@ -133,22 +146,27 @@ class FilePickerProxyActivity : AppCompatActivity() {
                 // Ignore if WebView was destroyed while picker was open
             }
         }
+        // Step 2: immediately tell BubbleOverlayService to bring chat panel back up
+        CordBubbleApp.instance.notifyFilePickerClosed()
         if (!isFinishing) {
             finish()
+            @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         }
     }
 
     override fun onDestroy() {
         watchdogHandler.removeCallbacks(watchdogRunnable)
-        if (!isChangingConfigurations && delivered.compareAndSet(false, true)) {
-            val cb = pendingCallback
-            pendingCallback = null
-            try {
-                cb?.onReceiveValue(null)
-            } catch (_: Exception) {
-                // Safe cancel
+        if (!isChangingConfigurations) {
+            if (delivered.compareAndSet(false, true)) {
+                val cb = pendingCallback
+                pendingCallback = null
+                try {
+                    cb?.onReceiveValue(null)
+                } catch (_: Exception) {
+                }
             }
+            CordBubbleApp.instance.notifyFilePickerClosed()
         }
         super.onDestroy()
     }
@@ -161,19 +179,24 @@ class FilePickerProxyActivity : AppCompatActivity() {
         @Volatile
         private var pendingCallback: ValueCallback<Array<Uri>>? = null
 
+        fun cancelPendingCallback() {
+            val cb = pendingCallback
+            pendingCallback = null
+            if (cb != null) {
+                try {
+                    cb.onReceiveValue(null)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
         fun launch(
             context: Context,
             acceptTypes: Array<String>,
             allowMultiple: Boolean,
             callback: ValueCallback<Array<Uri>>
         ) {
-            // Cancel any stale callback so WebView never stays stuck
-            pendingCallback?.let { old ->
-                try {
-                    old.onReceiveValue(null)
-                } catch (_: Exception) {
-                }
-            }
+            cancelPendingCallback()
             pendingCallback = callback
 
             val intent = Intent(context, FilePickerProxyActivity::class.java).apply {
@@ -189,6 +212,7 @@ class FilePickerProxyActivity : AppCompatActivity() {
                     callback.onReceiveValue(null)
                 } catch (_: Exception) {
                 }
+                CordBubbleApp.instance.notifyFilePickerClosed()
             }
         }
     }
