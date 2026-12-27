@@ -10,15 +10,12 @@ import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.cordbubble.app.CordBubbleApp
@@ -41,6 +38,7 @@ class DiscordWebEngine(
         fun onNotificationReceived(notifId: String, title: String, body: String, path: String)
         fun onPageLoading(isLoading: Boolean)
         fun onRenderProcessRecovered()
+        fun onSessionExpiredHint(show: Boolean) {}
     }
 
     data class CurrentChannelInfo(
@@ -59,8 +57,14 @@ class DiscordWebEngine(
         private set
 
     private var isHidden: Boolean = false
-    private var isHibernatedUrlCleared: Boolean = false
-    private val hibernateRunnable = Runnable { performHibernateUnload() }
+    private var isHibernated: Boolean = false
+    private var isOnLoginRoute: Boolean = false
+    private val hibernateRunnable = Runnable { performHibernatePause() }
+    private val sessionExpiredHintRunnable = Runnable {
+        if (isOnLoginRoute) {
+            listener.onSessionExpiredHint(true)
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView {
@@ -74,39 +78,7 @@ class DiscordWebEngine(
         wv.isHorizontalScrollBarEnabled = false
         wv.setBackgroundColor(themedContext.getColor(R.color.overlay_panel_bg))
 
-        wv.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            setSupportZoom(false)
-            builtInZoomControls = false
-            displayZoomControls = false
-            allowFileAccess = false
-            allowContentAccess = true
-            mediaPlaybackRequiresUserGesture = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(false)
-            cacheMode = WebSettings.LOAD_DEFAULT
-            userAgentString = buildDynamicChromeUserAgent(themedContext)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                safeBrowsingEnabled = true
-            }
-        }
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            try {
-                WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, false)
-            } catch (_: Exception) {
-                // Safe fallback on OEM WebViews
-            }
-        }
-
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(wv, true)
+        WebViewSessionHelper.applyPersistentSettings(themedContext, wv)
 
         installSecureBridge(wv)
 
@@ -228,7 +200,22 @@ class DiscordWebEngine(
                         val title = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord"))
                         val isReady = obj.optBoolean("isAppReady", false)
                         if (path.startsWith("/channels")) {
+                            isOnLoginRoute = false
+                            mainHandler.removeCallbacks(sessionExpiredHintRunnable)
+                            listener.onSessionExpiredHint(false)
                             AppPrefs.lastDiscordPath = path
+                            WebViewSessionHelper.flushSessionNow()
+                        } else if (path.startsWith("/login") || path.startsWith("/register")) {
+                            // Never auto-reset isLoggedIn or kick user on transient SPA boot redirects!
+                            if (!isOnLoginRoute) {
+                                isOnLoginRoute = true
+                                mainHandler.removeCallbacks(sessionExpiredHintRunnable)
+                                mainHandler.postDelayed(sessionExpiredHintRunnable, SESSION_HINT_DELAY_MS)
+                            }
+                        } else {
+                            isOnLoginRoute = false
+                            mainHandler.removeCallbacks(sessionExpiredHintRunnable)
+                            listener.onSessionExpiredHint(false)
                         }
                         listener.onRouteChanged(path, channelId, title, isReady)
                     }
@@ -254,6 +241,7 @@ class DiscordWebEngine(
 
     private fun handleRenderProcessGone(deadView: WebView) {
         mainHandler.post {
+            WebViewSessionHelper.flushSessionNow()
             val parent = deadView.parent as? ViewGroup
             val index = parent?.indexOfChild(deadView) ?: -1
             parent?.removeView(deadView)
@@ -279,19 +267,21 @@ class DiscordWebEngine(
             AppPrefs.lastDiscordPath.startsWith("/channels") -> AppPrefs.lastDiscordPath
             else -> "/channels/@me"
         }
-        isHibernatedUrlCleared = false
+        isHibernated = false
         webView.loadUrl("https://discord.com$targetPath")
     }
 
     fun loadLastOrHome() = loadStartupChannelOrHome()
 
     fun loadUrl(url: String) {
-        isHibernatedUrlCleared = false
+        isHibernated = false
         webView.loadUrl(url)
     }
 
     fun reload() {
-        if (isHibernatedUrlCleared) {
+        if (isHibernated) {
+            isHibernated = false
+            webView.onResume()
             loadStartupChannelOrHome()
         } else {
             webView.reload()
@@ -310,9 +300,10 @@ class DiscordWebEngine(
     fun navigateToChannelPath(path: String) {
         val normalized = PinnedChannelStore.normalizeDiscordChannelUrl(path) ?: return
         val cleanPath = normalized.substring(normalized.indexOf("/channels"))
-        if (isHibernatedUrlCleared) {
+        if (isHibernated) {
+            isHibernated = false
+            webView.onResume()
             webView.loadUrl(normalized)
-            isHibernatedUrlCleared = false
             return
         }
         val escaped = JSONObject.quote(cleanPath)
@@ -325,11 +316,11 @@ class DiscordWebEngine(
     fun triggerNotificationClick(notifId: String) {
         if (notifId.isBlank()) return
         val escaped = JSONObject.quote(notifId)
-        webView.evaluateJavascript("window.__cordBubbleTriggerNotif && window.__cordBubbleTriggerNotif($escaped);", null)
+        webView.evaluateJavascript("window.__openNotificationChannel && window.__openNotificationChannel($escaped);", null)
     }
 
     fun queryCurrentChannelInfo(callback: (CurrentChannelInfo?) -> Unit) {
-        if (isHibernatedUrlCleared) {
+        if (isHibernated) {
             callback(null)
             return
         }
@@ -389,7 +380,8 @@ class DiscordWebEngine(
         if (visible) {
             webView.visibility = View.VISIBLE
             webView.onResume()
-            if (isHibernatedUrlCleared) {
+            if (isHibernated) {
+                isHibernated = false
                 loadStartupChannelOrHome()
             } else {
                 applyHiddenStateToPage(false)
@@ -397,6 +389,8 @@ class DiscordWebEngine(
                 applyDynamicUiCssNow()
             }
         } else {
+            // Checkpoint session cookies cleanly on every ACTIVE -> STANDBY transition
+            WebViewSessionHelper.flushSessionNow()
             when (AppPrefs.ramMode) {
                 RamMode.ACTIVE -> {
                     applyHiddenStateToPage(false)
@@ -413,19 +407,22 @@ class DiscordWebEngine(
         }
     }
 
+    /**
+     * Pauses WebView rendering & flushes session to disk WITHOUT clearing cookies,
+     * WebStorage, cache, or navigating to about:blank (prevents accidental Discord logout).
+     */
     fun forceHibernateNow() {
         mainHandler.removeCallbacks(hibernateRunnable)
-        if (!isHibernatedUrlCleared) {
+        if (!isHibernated) {
             isHidden = true
+            isHibernated = true
+            WebViewSessionHelper.flushSessionNow()
             applyHiddenStateToPage(true)
             webView.onPause()
-            webView.clearCache(false)
-            webView.loadUrl("about:blank")
-            isHibernatedUrlCleared = true
         }
     }
 
-    private fun performHibernateUnload() {
+    private fun performHibernatePause() {
         if (!isHidden || AppPrefs.ramMode != RamMode.HIBERNATED) return
         forceHibernateNow()
     }
@@ -437,17 +434,18 @@ class DiscordWebEngine(
         )
     }
 
-    fun clearCache() {
+    fun clearCacheOnly() {
+        // Clears temporary HTTP cache files ONLY (preserves cookies & localStorage!)
         webView.clearCache(true)
     }
 
     fun destroy() {
-        mainHandler.removeCallbacks(hibernateRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
         try {
-            (webView.parent as? ViewGroup)?.removeView(webView)
+            // Flush session & stop loading cleanly — DO NOT loadUrl("about:blank") or clearHistory()!
             webView.stopLoading()
-            webView.loadUrl("about:blank")
-            webView.clearHistory()
+            WebViewSessionHelper.flushSessionNow()
+            (webView.parent as? ViewGroup)?.removeView(webView)
             webView.destroy()
         } catch (_: Exception) {
             // Safe teardown
@@ -465,6 +463,7 @@ class DiscordWebEngine(
     companion object {
         private const val BRIDGE_OBJECT_NAME = "CordBubbleBridge"
         private const val HIBERNATE_DELAY_MS = 45_000L
+        private const val SESSION_HINT_DELAY_MS = 3_500L
 
         val ALLOWED_ORIGINS: Set<String> = setOf(
             "https://discord.com",
@@ -499,16 +498,10 @@ class DiscordWebEngine(
                 host.endsWith(".gstatic.com")
         }
 
-        fun getWebViewVersionLabel(context: Context): String {
-            return WebViewCompat.getCurrentWebViewPackage(context)?.versionName ?: "Không xác định"
-        }
+        fun getWebViewVersionLabel(context: Context): String =
+            WebViewSessionHelper.getWebViewVersionLabel(context)
 
-        fun buildDynamicChromeUserAgent(context: Context): String {
-            val fullVersion = WebViewCompat.getCurrentWebViewPackage(context)?.versionName ?: "131.0.0.0"
-            val major = fullVersion.substringBefore('.').toIntOrNull()?.coerceAtLeast(100) ?: 131
-            val androidVer = Build.VERSION.RELEASE.orEmpty().ifBlank { "14" }
-            val model = Build.MODEL.orEmpty().replace(Regex("[^A-Za-z0-9 _-]"), "").ifBlank { "Pixel 8" }
-            return "Mozilla/5.0 (Linux; Android $androidVer; $model) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Mobile Safari/537.36"
-        }
+        fun buildDynamicChromeUserAgent(context: Context): String =
+            WebViewSessionHelper.buildUserAgent(context)
     }
 }

@@ -10,7 +10,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -20,6 +22,7 @@ import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.Menu
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -42,6 +45,7 @@ import com.cordbubble.app.R
 import com.cordbubble.app.compat.OemCompatibilityHelper
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.config.BubbleStyleConfig
+import com.cordbubble.app.config.DiscordInnerTheme
 import com.cordbubble.app.config.TabBarMode
 import com.cordbubble.app.core.prefs.PinnedChannelStore
 import com.cordbubble.app.overlay.BackAwareFrameLayout
@@ -51,10 +55,13 @@ import com.cordbubble.app.overlay.engine.ShapedBubbleContainer
 import com.cordbubble.app.ui.BubbleCustomizeActivity
 import com.cordbubble.app.ui.ExternalLinkProxyActivity
 import com.cordbubble.app.ui.FilePickerProxyActivity
+import com.cordbubble.app.ui.LoginActivity
 import com.cordbubble.app.ui.OnboardingActivity
 import com.cordbubble.app.ui.PinnedChannelsActivity
 import com.cordbubble.app.web.DiscordWebEngine
 import com.cordbubble.app.web.RecentChannel
+import com.cordbubble.app.web.WebViewSessionHelper
+import kotlin.math.abs
 
 class BubbleOverlayService : Service(),
     DiscordWebEngine.EngineListener,
@@ -71,6 +78,7 @@ class BubbleOverlayService : Service(),
 
     private var bubbleView: View? = null
     private var bubbleContainer: ShapedBubbleContainer? = null
+    private var ivMiniAppBadge: ImageView? = null
     private var tvUnreadBadge: TextView? = null
     private lateinit var bubbleParams: WindowManager.LayoutParams
 
@@ -84,10 +92,24 @@ class BubbleOverlayService : Service(),
     private var btnPanelPin: ImageButton? = null
     private var btnPanelSidebar: ImageButton? = null
     private var panelProgress: ProgressBar? = null
+    private var sessionWarningBanner: LinearLayout? = null
     private var channelTabScroll: HorizontalScrollView? = null
     private var channelTabContainer: LinearLayout? = null
     private var webViewContainer: FrameLayout? = null
     private lateinit var panelParams: WindowManager.LayoutParams
+
+    // Window 4: Zalo-style floating message preview flyout (0% CPU/GPU when idle!)
+    private var previewFlyoutView: View? = null
+    private var previewFlyoutCard: LinearLayout? = null
+    private var tvPreviewSender: TextView? = null
+    private var tvPreviewBody: TextView? = null
+    private lateinit var previewParams: WindowManager.LayoutParams
+    private var isPreviewAttached = false
+    private var activePreviewSender: String = ""
+    private var activePreviewPath: String = ""
+    private var activePreviewNotifId: String = ""
+    private val activePreviewLines = ArrayDeque<String>(3)
+    private val previewHideRunnable = Runnable { dismissMessagePreview(reTuckBubble = true) }
 
     private var isPanelExpanded = false
     private var isAwaitingFilePicker = false
@@ -170,8 +192,12 @@ class BubbleOverlayService : Service(),
             ACTION_RELOAD_WEB -> {
                 webEngine?.reload()
             }
+            ACTION_CLEAR_CACHE -> {
+                webEngine?.clearCacheOnly()
+            }
             ACTION_HIBERNATE_RAM -> {
                 if (!isAwaitingFilePicker) {
+                    dismissMessagePreview(reTuckBubble = false)
                     if (isPanelExpanded) collapsePanel()
                     webEngine?.forceHibernateNow()
                     Toast.makeText(themedContext, R.string.msg_ram_flushed, Toast.LENGTH_SHORT).show()
@@ -191,9 +217,14 @@ class BubbleOverlayService : Service(),
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Guarantee cookies & session metadata hit disk even when user swipes app away from Recents
+        WebViewSessionHelper.flushSessionNow()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // Automatically yield ~150-200MB RAM to heavy games when panel is collapsed
         if (!isPanelExpanded && !isAwaitingFilePicker &&
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         ) {
@@ -209,6 +240,7 @@ class BubbleOverlayService : Service(),
     override fun onFilePickerOpened() {
         mainHandler.post {
             if (isDestroyed || isAwaitingFilePicker) return@post
+            dismissMessagePreview(reTuckBubble = false)
             isAwaitingFilePicker = true
             panelView?.let { pView ->
                 pView.animate().cancel()
@@ -325,6 +357,7 @@ class BubbleOverlayService : Service(),
         val bView = inflater.inflate(R.layout.overlay_bubble, null)
         bubbleView = bView
         bubbleContainer = bView.findViewById(R.id.bubbleContainer)
+        ivMiniAppBadge = bView.findViewById(R.id.ivMiniAppBadge)
         tvUnreadBadge = bView.findViewById(R.id.tvUnreadBadge)
 
         bubbleParams = WindowManager.LayoutParams(
@@ -361,6 +394,7 @@ class BubbleOverlayService : Service(),
                 }
 
                 override fun onDragStarted() {
+                    dismissMessagePreview(reTuckBubble = false)
                     showDismissTarget()
                 }
 
@@ -412,6 +446,14 @@ class BubbleOverlayService : Service(),
         btnPanelPin = pView.findViewById(R.id.btnPanelPin)
         btnPanelSidebar = pView.findViewById(R.id.btnPanelSidebar)
         panelProgress = pView.findViewById(R.id.panelProgress)
+        sessionWarningBanner = pView.findViewById(R.id.sessionWarningBanner)
+        pView.findViewById<TextView>(R.id.btnBannerRelogin).setOnClickListener {
+            collapsePanel()
+            startActivity(
+                Intent(this, LoginActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
         channelTabScroll = pView.findViewById(R.id.channelTabScroll)
         channelTabContainer = pView.findViewById(R.id.channelTabContainer)
         webViewContainer = pView.findViewById(R.id.webViewContainer)
@@ -479,6 +521,218 @@ class BubbleOverlayService : Service(),
                 updatePanelGeometry()
             }
             insets
+        }
+
+        // Window 4: Zalo-style preview flyout (NOT attached until a message arrives -> 0% idle cost!)
+        setupPreviewFlyoutView(overlayType)
+    }
+
+    @SuppressLint("InflateParams", "ClickableViewAccessibility")
+    private fun setupPreviewFlyoutView(overlayType: Int) {
+        val fView = inflater.inflate(R.layout.overlay_message_preview, null)
+        previewFlyoutView = fView
+        previewFlyoutCard = fView.findViewById(R.id.previewFlyoutCard)
+        tvPreviewSender = fView.findViewById(R.id.tvPreviewSender)
+        tvPreviewBody = fView.findViewById(R.id.tvPreviewBody)
+
+        previewParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        var downX = 0f
+        var swiped = false
+        val swipeThreshold = OemCompatibilityHelper.dpToPx(this, 48).toFloat()
+        fView.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    swiped = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    if (abs(dx) > 12f) {
+                        v.translationX = dx * 0.85f
+                    }
+                    if (abs(dx) >= swipeThreshold) {
+                        swiped = true
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (swiped) {
+                        dismissMessagePreview(reTuckBubble = true)
+                    } else {
+                        v.translationX = 0f
+                        val targetPath = activePreviewPath
+                        val targetNotifId = activePreviewNotifId
+                        dismissMessagePreview(reTuckBubble = false)
+                        expandPanel()
+                        if (targetNotifId.isNotBlank()) {
+                            webEngine?.triggerNotificationClick(targetNotifId)
+                        } else if (targetPath.startsWith("/channels")) {
+                            webEngine?.navigateToChannelPath(targetPath)
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.translationX = 0f
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun showOrUpdateMessagePreview(notifId: String, rawSender: String, rawBody: String, path: String) {
+        if (isDestroyed || isPanelExpanded || isAwaitingFilePicker) return
+        if (!AppPrefs.isMessagePreviewEnabled) return
+        val bounds = OemCompatibilityHelper.getSafeScreenBounds(this)
+        val isLandscape = bounds.totalWidth > bounds.totalHeight
+        if (isLandscape && AppPrefs.hidePreviewInLandscape) return
+
+        val fView = previewFlyoutView ?: return
+        val card = previewFlyoutCard ?: return
+        val senderView = tvPreviewSender ?: return
+        val bodyView = tvPreviewBody ?: return
+
+        val sender = PinnedChannelStore.cleanTitle(rawSender)
+        val body = rawBody.trim().ifBlank { "Tin nhắn mới" }
+        val maxLines = AppPrefs.messagePreviewMaxLines
+
+        if (isPreviewAttached && sender == activePreviewSender) {
+            // Stack consecutive messages from same sender (max 2–3 newest lines)
+            if (activePreviewLines.size >= maxLines) {
+                activePreviewLines.removeFirst()
+            }
+            activePreviewLines.addLast(body)
+        } else {
+            activePreviewSender = sender
+            activePreviewLines.clear()
+            activePreviewLines.addLast(body)
+        }
+        activePreviewPath = path
+        activePreviewNotifId = notifId
+
+        // Apply AMOLED-matching background when enabled
+        val isAmoled = AppPrefs.discordUiConfig.innerTheme == DiscordInnerTheme.AMOLED_BLACK
+        card.background = GradientDrawable().apply {
+            setColor(Color.parseColor(if (isAmoled) "#111214" else "#22252A"))
+            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 24).toFloat()
+            setStroke(
+                OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 1),
+                Color.parseColor(if (isAmoled) "#2E3138" else "#3A3E47")
+            )
+        }
+
+        val maxCardWidth = minOf(
+            (bounds.usableWidth * 0.68f).toInt(),
+            OemCompatibilityHelper.dpToPx(this, 280)
+        )
+        senderView.maxWidth = maxCardWidth - OemCompatibilityHelper.dpToPx(this, 32)
+        bodyView.maxWidth = maxCardWidth - OemCompatibilityHelper.dpToPx(this, 32)
+        bodyView.maxLines = maxLines
+        senderView.text = sender
+        bodyView.text = activePreviewLines.joinToString("\n")
+
+        // Measure exact card size (tight wrap_content for short 1-word messages!)
+        fView.measure(
+            View.MeasureSpec.makeMeasureSpec(maxCardWidth, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(bounds.usableHeight / 2, View.MeasureSpec.AT_MOST)
+        )
+        val measuredW = fView.measuredWidth.coerceAtMost(maxCardWidth)
+        val measuredH = fView.measuredHeight
+
+        // Wake bubble smoothly out of 50% tuck while preview is visible
+        physicsController?.revealForPreview()
+        val bubbleOnLeft = physicsController?.isDockedOnLeft() ?: (AppPrefs.bubblePosXRatio < 0.5f)
+        val bubbleX = physicsController?.getUntuckedBubbleX() ?: bubbleParams.x
+        val bubbleY = physicsController?.getBubbleY() ?: bubbleParams.y
+        val bubbleSize = physicsController?.getBubbleSizePx() ?: bubbleParams.width
+        val gapPx = OemCompatibilityHelper.dpToPx(this, 8)
+
+        val targetX = if (bubbleOnLeft) {
+            (bubbleX + bubbleSize + gapPx).coerceAtMost(bounds.safeRight - measuredW)
+        } else {
+            (bubbleX - gapPx - measuredW).coerceAtLeast(bounds.safeLeft)
+        }
+        val centeredY = bubbleY + (bubbleSize - measuredH) / 2
+        val targetY = centeredY.coerceIn(
+            bounds.safeTop,
+            (bounds.safeBottom - measuredH).coerceAtLeast(bounds.safeTop)
+        )
+
+        previewParams.x = targetX
+        previewParams.y = targetY
+
+        mainHandler.removeCallbacks(previewHideRunnable)
+        fView.animate().cancel()
+
+        if (!isPreviewAttached) {
+            try {
+                windowManager.addView(fView, previewParams)
+                isPreviewAttached = true
+                val slideFrom = OemCompatibilityHelper.dpToPx(this, if (bubbleOnLeft) -12 else 12).toFloat()
+                fView.alpha = 0f
+                fView.translationX = slideFrom
+                fView.animate().alpha(1f).translationX(0f).setDuration(180L).start()
+            } catch (_: Exception) {
+                isPreviewAttached = false
+                return
+            }
+        } else {
+            fView.alpha = 1f
+            fView.translationX = 0f
+            try {
+                windowManager.updateViewLayout(fView, previewParams)
+            } catch (_: Exception) {
+            }
+        }
+
+        mainHandler.postDelayed(previewHideRunnable, AppPrefs.messagePreviewDurationMs)
+    }
+
+    private fun dismissMessagePreview(reTuckBubble: Boolean) {
+        mainHandler.removeCallbacks(previewHideRunnable)
+        val fView = previewFlyoutView ?: return
+        fView.animate().cancel()
+        if (!isPreviewAttached) return
+
+        val removeNow = {
+            if (isPreviewAttached) {
+                try {
+                    windowManager.removeView(fView)
+                } catch (_: Exception) {
+                }
+                isPreviewAttached = false
+            }
+            activePreviewLines.clear()
+            activePreviewSender = ""
+            if (reTuckBubble && !isPanelExpanded && !isDestroyed) {
+                physicsController?.scheduleIdleTuckAndDim()
+            }
+        }
+
+        if (reTuckBubble && !isDestroyed) {
+            fView.animate()
+                .alpha(0f)
+                .setDuration(150L)
+                .withEndAction { removeNow() }
+                .start()
+        } else {
+            removeNow()
         }
     }
 
@@ -613,6 +867,7 @@ class BubbleOverlayService : Service(),
             physicsController?.updateStyle(style)
         }
         renderUnreadBadge(style)
+        ivMiniAppBadge?.visibility = if (AppPrefs.showMiniAppBadge) View.VISIBLE else View.GONE
         updateHeaderIconsState()
 
         panelCard?.alpha = style.panelAlphaPercent / 100f
@@ -673,6 +928,7 @@ class BubbleOverlayService : Service(),
     }
 
     private fun expandPanel() {
+        dismissMessagePreview(reTuckBubble = false)
         val pView = panelView ?: return
         pView.animate().cancel()
         if (isPanelExpanded) {
@@ -941,15 +1197,19 @@ class BubbleOverlayService : Service(),
     }
 
     override fun onNotificationReceived(notifId: String, title: String, body: String, path: String) {
-        if (!isPanelExpanded) {
+        if (!isPanelExpanded && !isAwaitingFilePicker) {
             unreadCount = (unreadCount + 1).coerceAtLeast(1)
             hasUnreadDot = true
             renderUnreadBadge(AppPrefs.styleConfig)
-            physicsController?.wakeUpAlpha()
+            showOrUpdateMessagePreview(notifId, title, body, path)
         }
         if (path.startsWith("/channels")) {
             upsertRecentChannel(path, title, "", notifId = notifId, markUnread = !isPanelExpanded)
         }
+    }
+
+    override fun onSessionExpiredHint(show: Boolean) {
+        sessionWarningBanner?.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     override fun onPageLoading(isLoading: Boolean) {
@@ -962,6 +1222,7 @@ class BubbleOverlayService : Service(),
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        dismissMessagePreview(reTuckBubble = false)
         physicsController?.onConfigurationRotated()
         if (isPanelExpanded && !isAwaitingFilePicker) {
             updatePanelGeometry()
@@ -971,6 +1232,7 @@ class BubbleOverlayService : Service(),
     override fun onDestroy() {
         isDestroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        WebViewSessionHelper.flushSessionNow()
         CordBubbleApp.instance.unregisterStyleListener(this)
         if (CordBubbleApp.instance.activeFilePickerListener === this) {
             CordBubbleApp.instance.activeFilePickerListener = null
@@ -981,6 +1243,7 @@ class BubbleOverlayService : Service(),
         }
         CordBubbleApp.instance.isOverlayServiceRunning = false
 
+        previewFlyoutView?.animate()?.cancel()
         bubbleView?.animate()?.cancel()
         dismissView?.animate()?.cancel()
         panelView?.animate()?.cancel()
@@ -991,6 +1254,8 @@ class BubbleOverlayService : Service(),
         webEngine?.destroy()
         webEngine = null
 
+        removeViewSafely(previewFlyoutView, isPreviewAttached)
+        isPreviewAttached = false
         removeViewSafely(bubbleView, isBubbleAttached)
         isBubbleAttached = false
         removeViewSafely(dismissView, isDismissAttached)
@@ -1026,6 +1291,7 @@ class BubbleOverlayService : Service(),
         const val ACTION_TOGGLE_PANEL = "com.cordbubble.app.action.TOGGLE_PANEL"
         const val ACTION_RELOAD_STYLE = "com.cordbubble.app.action.RELOAD_STYLE"
         const val ACTION_RELOAD_WEB = "com.cordbubble.app.action.RELOAD_WEB"
+        const val ACTION_CLEAR_CACHE = "com.cordbubble.app.action.CLEAR_CACHE"
         const val ACTION_HIBERNATE_RAM = "com.cordbubble.app.action.HIBERNATE_RAM"
         const val ACTION_OPEN_CHANNEL = "com.cordbubble.app.action.OPEN_CHANNEL"
         const val EXTRA_NOTIF_ID = "extra_notif_id"
@@ -1065,6 +1331,15 @@ class BubbleOverlayService : Service(),
         fun flushRam(context: Context) {
             if (!CordBubbleApp.instance.isOverlayServiceRunning) return
             val intent = Intent(context, BubbleOverlayService::class.java).setAction(ACTION_HIBERNATE_RAM)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+            }
+        }
+
+        fun clearTempCache(context: Context) {
+            if (!CordBubbleApp.instance.isOverlayServiceRunning) return
+            val intent = Intent(context, BubbleOverlayService::class.java).setAction(ACTION_CLEAR_CACHE)
             try {
                 context.startService(intent)
             } catch (_: Exception) {

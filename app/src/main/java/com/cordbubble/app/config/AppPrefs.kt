@@ -22,6 +22,11 @@ object AppPrefs {
     private const val KEY_SAFE_MODE = "safe_mode_enabled"
     private const val KEY_DND_BADGE = "dnd_title_badge_enabled"
     private const val KEY_LAST_PATH = "last_discord_path"
+    private const val KEY_MSG_PREVIEW_ENABLED = "msg_preview_enabled"
+    private const val KEY_MSG_PREVIEW_DURATION = "msg_preview_duration_ms"
+    private const val KEY_MSG_PREVIEW_MAX_LINES = "msg_preview_max_lines"
+    private const val KEY_HIDE_PREVIEW_LANDSCAPE = "hide_preview_landscape"
+    private const val KEY_SHOW_MINI_APP_BADGE = "show_mini_app_badge"
     private const val AVATAR_FILE_NAME = "custom_avatar.png"
 
     private lateinit var prefs: SharedPreferences
@@ -99,6 +104,36 @@ object AppPrefs {
             if (value.startsWith("/")) {
                 prefs.edit().putString(KEY_LAST_PATH, value).apply()
             }
+        }
+
+    var isMessagePreviewEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MSG_PREVIEW_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_MSG_PREVIEW_ENABLED, value).apply()
+        }
+
+    var messagePreviewDurationMs: Long
+        get() = prefs.getLong(KEY_MSG_PREVIEW_DURATION, 4000L).coerceIn(2500L, 6000L)
+        set(value) {
+            prefs.edit().putLong(KEY_MSG_PREVIEW_DURATION, value.coerceIn(2500L, 6000L)).apply()
+        }
+
+    var messagePreviewMaxLines: Int
+        get() = prefs.getInt(KEY_MSG_PREVIEW_MAX_LINES, 3).coerceIn(2, 3)
+        set(value) {
+            prefs.edit().putInt(KEY_MSG_PREVIEW_MAX_LINES, value.coerceIn(2, 3)).apply()
+        }
+
+    var hidePreviewInLandscape: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_PREVIEW_LANDSCAPE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HIDE_PREVIEW_LANDSCAPE, value).apply()
+        }
+
+    var showMiniAppBadge: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_MINI_APP_BADGE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_MINI_APP_BADGE, value).apply()
         }
 
     fun effectiveCompactCssEnabled(): Boolean = isCompactCssEnabled && !isSafeModeEnabled

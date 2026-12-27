@@ -99,9 +99,28 @@
     <string name="btn_reload_webview">Tải lại Discord Web</string>
     <string name="btn_relogin">Đăng nhập lại Discord</string>
     <string name="btn_clear_cache">Xóa bộ nhớ đệm WebView</string>
-    <string name="msg_cache_cleared">Đã xóa bộ nhớ đệm WebView.</string>
+    <string name="msg_cache_cleared">Đã xóa bộ nhớ đệm tạm (giữ nguyên phiên đăng nhập).</string>
     <string name="msg_overlay_required">Vui lòng cấp quyền Hiển thị trên ứng dụng khác trước.</string>
     <string name="msg_reloaded">Đã gửi lệnh tải lại Discord Web.</string>
+    <string name="btn_logout_discord">Đăng xuất khỏi Discord</string>
+    <string name="dialog_logout_title">Đăng xuất khỏi Discord?</string>
+    <string name="dialog_logout_desc">Thao tác này sẽ xóa cookie &amp; phiên đăng nhập Discord Web trên máy. Bạn sẽ cần đăng nhập lại.</string>
+    <string name="msg_logged_out">Đã đăng xuất khỏi Discord.</string>
+    <string name="session_relogin_banner">Phiên Discord cần đăng nhập lại</string>
+
+    <!-- Message Preview Flyout (Zalo style) -->
+    <string name="settings_preview_section">Thông báo xem trước nổi (kiểu Zalo)</string>
+    <string name="label_msg_preview_enabled">Hiện thẻ xem trước tin nhắn cạnh bóng</string>
+    <string name="desc_msg_preview_enabled">Tự bật cạnh bóng khi có tin mới lúc đang thu gọn, 0% CPU khi rảnh.</string>
+    <string name="label_preview_duration">Thời gian tự ẩn thẻ xem trước</string>
+    <string name="preview_dur_2500">2.5 giây</string>
+    <string name="preview_dur_4000">4 giây (mặc định)</string>
+    <string name="preview_dur_6000">6 giây</string>
+    <string name="label_preview_max_lines">Số dòng tin nhắn tối đa</string>
+    <string name="preview_lines_2">2 dòng</string>
+    <string name="preview_lines_3">3 dòng (mặc định)</string>
+    <string name="label_hide_preview_landscape">Tự tắt thẻ xem trước khi xoay ngang chơi game</string>
+    <string name="label_show_mini_badge">Hiện huy hiệu nhỏ góc dưới bong bóng</string>
 
     <!-- Overlay -->
     <string name="overlay_title_discord">Discord</string>
