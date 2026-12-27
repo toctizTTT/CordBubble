@@ -56,6 +56,7 @@ class DiscordWebEngine(
     private val themedContext = ContextThemeWrapper(rawContext.applicationContext, R.style.Theme_CordBubble)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val miniPatcherJs: String by lazy { loadAssetText("mini_patcher.js") }
+    private val pluginsPhase2Js: String by lazy { loadAssetText("plugins_phase2.js") }
     private val bridgeJs: String by lazy { loadAssetText("bridge_init.js") }
     private val compactCss: String by lazy { loadAssetText("compact_zalo.css") }
     private val transparentVideoPoster: Bitmap by lazy {
@@ -226,13 +227,22 @@ class DiscordWebEngine(
         }
     }
 
+    private fun effectiveAccentColor(): Int {
+        val base = AppPrefs.styleConfig.borderColorStart
+        return if (AppPrefs.getEnabledPluginsMap()["DynamicSystemTheme"] == true) {
+            com.cordbubble.app.core.patcher.CoreBridgeHelper.resolveDynamicAccentColor(themedContext, base)
+        } else {
+            base
+        }
+    }
+
     private fun buildBootHydrationJs(): String {
         val bounds = com.cordbubble.app.compat.OemCompatibilityHelper.getSafeScreenBounds(themedContext)
         val isLand = bounds.totalWidth > bounds.totalHeight
         val rulesJson = com.cordbubble.app.core.patcher.PatchRulesRepository.getActiveRulesJson(themedContext)
         val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
             safeMode = AppPrefs.isSafeModeEnabled,
-            accentColorInt = AppPrefs.styleConfig.borderColorStart,
+            accentColorInt = effectiveAccentColor(),
             isLandscape = isLand,
             otaRulesJson = rulesJson
         )
@@ -240,11 +250,15 @@ class DiscordWebEngine(
     }
 
     private fun buildDocumentStartScript(): String {
-        return buildString(miniPatcherJs.length + bridgeJs.length + 1024) {
+        return buildString(miniPatcherJs.length + pluginsPhase2Js.length + bridgeJs.length + 1024) {
             append(buildBootHydrationJs())
             append('\n')
             if (miniPatcherJs.isNotBlank()) {
                 append(miniPatcherJs)
+                append('\n')
+            }
+            if (pluginsPhase2Js.isNotBlank()) {
+                append(pluginsPhase2Js)
                 append('\n')
             }
             if (bridgeJs.isNotBlank()) {
@@ -325,6 +339,35 @@ class DiscordWebEngine(
                     }
                     "haptic" -> {
                         listener.onHapticRequested(obj.optString("kind", "tick"))
+                    }
+                    "copy_text" -> {
+                        val txt = obj.optString("text", "")
+                        if (txt.isNotEmpty()) {
+                            val cm = themedContext.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("CordBubble", txt))
+                        }
+                    }
+                    "save_media" -> {
+                        val url = obj.optString("url", "")
+                        val name = obj.optString("fileName", "")
+                        if (url.isNotBlank()) {
+                            com.cordbubble.app.core.patcher.CoreBridgeHelper.saveMediaToDownloads(themedContext, url, name)
+                        }
+                    }
+                    "translate_text" -> {
+                        val reqId = obj.optString("reqId", "")
+                        val text = obj.optString("text", "")
+                        val target = obj.optString("targetLang", "vi")
+                        com.cordbubble.app.core.patcher.CoreBridgeHelper.translateTextAsync(text, target) { ok, translated ->
+                            if (reqId.isNotBlank()) {
+                                val rQ = JSONObject.quote(reqId)
+                                val tQ = JSONObject.quote(translated)
+                                webView.evaluateJavascript(
+                                    "window.__cbOnTranslateResult && window.__cbOnTranslateResult($rQ, $ok, $tQ);",
+                                    null
+                                )
+                            }
+                        }
                     }
                     "bridge_ready" -> {
                         applyCoreBootConfigNow()
@@ -479,7 +522,7 @@ class DiscordWebEngine(
         val rulesJson = com.cordbubble.app.core.patcher.PatchRulesRepository.getActiveRulesJson(themedContext)
         val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
             safeMode = AppPrefs.isSafeModeEnabled,
-            accentColorInt = AppPrefs.styleConfig.borderColorStart,
+            accentColorInt = effectiveAccentColor(),
             isLandscape = isLand,
             otaRulesJson = rulesJson
         )
@@ -506,6 +549,52 @@ class DiscordWebEngine(
             "typeof window.__cbMarkCurrentRead === 'function' ? window.__cbMarkCurrentRead() : false;"
         ) { raw ->
             callback?.invoke(raw == "true")
+        }
+    }
+
+    fun queryCachedChannels(callback: (String) -> Unit) {
+        if (isHibernated) {
+            callback("[]")
+            return
+        }
+        webView.evaluateJavascript(
+            "typeof window.__cbListCachedChannels === 'function' ? window.__cbListCachedChannels() : '[]';"
+        ) { raw ->
+            val unquoted = try {
+                if (raw.isNullOrBlank() || raw == "null") "[]" else JSONObject("{\"v\":$raw}").optString("v", "[]")
+            } catch (_: Exception) { "[]" }
+            callback(unquoted)
+        }
+    }
+
+    fun pasteClipboardImage(base64: String, mime: String, fileName: String, callback: ((Boolean) -> Unit)? = null) {
+        if (isHibernated) {
+            callback?.invoke(false)
+            return
+        }
+        val bQ = JSONObject.quote(base64)
+        val mQ = JSONObject.quote(mime)
+        val fQ = JSONObject.quote(fileName)
+        webView.evaluateJavascript(
+            "typeof window.__cbPasteBase64Image === 'function' ? window.__cbPasteBase64Image($bQ, $mQ, $fQ) : false;"
+        ) { raw ->
+            callback?.invoke(raw == "true")
+        }
+    }
+
+    fun exportCurrentChannel(format: String, callback: (String) -> Unit) {
+        if (isHibernated) {
+            callback("{}")
+            return
+        }
+        val fQ = JSONObject.quote(format)
+        webView.evaluateJavascript(
+            "typeof window.__cbExportChannelMessages === 'function' ? window.__cbExportChannelMessages($fQ) : '{}';"
+        ) { raw ->
+            val unquoted = try {
+                if (raw.isNullOrBlank() || raw == "null") "{}" else JSONObject("{\"v\":$raw}").optString("v", "{}")
+            } catch (_: Exception) { "{}" }
+            callback(unquoted)
         }
     }
 

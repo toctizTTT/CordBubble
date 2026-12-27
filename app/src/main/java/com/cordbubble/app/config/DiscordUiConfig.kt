@@ -116,13 +116,21 @@ data class DiscordUiConfig(
         val pluginsJson = JSONObject()
         for ((k, v) in mergedPlugins) pluginsJson.put(k, v && !safeMode)
 
+        val settingsObj = AppPrefs.getPluginSettingsObject()
+        if (!safeMode && mergedPlugins["CustomChatWallpaper"] == true) {
+            AppPrefs.loadChatWallpaperDataUri()?.let { settingsObj.put("wallpaperDataUri", it) }
+        }
+        if (mergedPlugins["DynamicSystemTheme"] == true) {
+            settingsObj.put("dynamicAccentHex", accentHex)
+        }
+
         return JSONObject().apply {
             put("schemaVersion", SCHEMA_VERSION)
             put("safeMode", safeMode)
             put("patcherEnabled", patcherEnabled && !safeMode)
             put("isLandscape", isLandscape)
             put("enabledPlugins", pluginsJson)
-            put("pluginSettings", JSONObject())
+            put("pluginSettings", settingsObj)
             put("tokens", JSONObject().apply {
                 put("bg", innerTheme.opaqueBgHex())
                 put("input", innerTheme.opaqueInputHex())

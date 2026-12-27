@@ -1,14 +1,18 @@
 package com.cordbubble.app.ui
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -17,9 +21,11 @@ import com.cordbubble.app.R
 import com.cordbubble.app.compat.InsetUtils
 import com.cordbubble.app.config.AppPrefs
 import com.cordbubble.app.config.DiscordUiConfig
+import com.cordbubble.app.core.patcher.CoreBridgeHelper
 import com.cordbubble.app.core.patcher.PatchRulesRepository
 import com.cordbubble.app.core.patcher.PluginCatalog
 import com.cordbubble.app.core.patcher.PluginCategory
+import com.cordbubble.app.core.patcher.PluginDefinition
 import com.cordbubble.app.databinding.ActivityPluginManagerBinding
 import com.cordbubble.app.overlay.SwissCollapsibleRail
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -30,6 +36,55 @@ class PluginManagerActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPluginManagerBinding
     private var selectedCategory: PluginCategory? = null
     private var searchQuery: String = ""
+
+    private val backupExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            val payload = CoreBridgeHelper.buildFullBackupJson()
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+            }
+            Toast.makeText(this, R.string.msg_backup_saved, Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.msg_backup_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val backupImportLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val ok = CoreBridgeHelper.restoreFullBackupJson(raw)
+            if (ok) {
+                CordBubbleApp.instance.notifyStyleChanged()
+                renderPluginList()
+                Toast.makeText(this, R.string.msg_backup_restored, Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, R.string.msg_backup_failed, Toast.LENGTH_SHORT).show()
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.msg_backup_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val wallpaperPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val saved = AppPrefs.saveChatWallpaperFromUri(this, uri)
+        if (saved != null) {
+            AppPrefs.setPluginEnabled("CustomChatWallpaper", true)
+            CordBubbleApp.instance.notifyStyleChanged()
+            renderPluginList()
+            Toast.makeText(this, R.string.msg_wallpaper_saved, Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, R.string.msg_avatar_error, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,6 +113,12 @@ class PluginManagerActivity : AppCompatActivity() {
         binding.btnQuickCss.setOnClickListener { showQuickCssDialog() }
         binding.btnSyncRules.setOnClickListener { syncRulesFromServer() }
         binding.btnPluginDiagnostics.setOnClickListener { showDiagnosticsDialog() }
+        binding.btnBackupExport.setOnClickListener {
+            backupExportLauncher.launch("CordBubble-backup.json")
+        }
+        binding.btnBackupImport.setOnClickListener {
+            backupImportLauncher.launch(arrayOf("application/json", "*/*"))
+        }
 
         binding.etPluginSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -72,7 +133,9 @@ class PluginManagerActivity : AppCompatActivity() {
             if (checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
             selectedCategory = when (checkedIds.first()) {
                 R.id.chipCatPerformance -> PluginCategory.PERFORMANCE
+                R.id.chipCatMessaging -> PluginCategory.MESSAGING
                 R.id.chipCatUi -> PluginCategory.UI
+                R.id.chipCatPrivacy -> PluginCategory.PRIVACY
                 R.id.chipCatUtility -> PluginCategory.UTILITY
                 R.id.chipCatSystem -> PluginCategory.SYSTEM
                 else -> null
@@ -158,12 +221,15 @@ class PluginManagerActivity : AppCompatActivity() {
             val tvStatus = card.findViewById<TextView>(R.id.tvPluginStatus)
             val tvName = card.findViewById<TextView>(R.id.tvPluginName)
             val tvDesc = card.findViewById<TextView>(R.id.tvPluginDesc)
+            val btnConfig = card.findViewById<TextView>(R.id.btnPluginConfig)
             val sw = card.findViewById<MaterialSwitch>(R.id.switchPluginEnabled)
 
             val enabled = states[def.id] ?: def.defaultEnabled
             tvCat.text = def.category.labelVi
             tvName.text = def.name
             tvDesc.text = def.description
+            btnConfig.visibility = if (def.hasSettings) View.VISIBLE else View.GONE
+            btnConfig.setOnClickListener { showPluginSettingsDialog(def) }
 
             when {
                 safeMode -> {
@@ -188,6 +254,10 @@ class PluginManagerActivity : AppCompatActivity() {
                     AppPrefs.discordUiConfig = AppPrefs.discordUiConfig.copy(telemetryBlockEnabled = checked)
                 } else if (def.id == "NativeMarkAsRead") {
                     AppPrefs.discordUiConfig = AppPrefs.discordUiConfig.copy(quickScrollPluginEnabled = checked)
+                } else if (def.id == "PrivacyBlurMode") {
+                    AppPrefs.updatePluginSettings { it.put("privacyBlurActive", checked) }
+                } else if (def.id == "ReadOnlyLock") {
+                    AppPrefs.updatePluginSettings { it.put("readOnlyLockActive", checked) }
                 }
                 if (safeMode) {
                     tvStatus.text = getString(R.string.plugins_status_safe)
@@ -206,6 +276,191 @@ class PluginManagerActivity : AppCompatActivity() {
             container.addView(card)
         }
         updateRulesMetaLabel()
+    }
+
+    private fun showPluginSettingsDialog(def: PluginDefinition) {
+        val cur = AppPrefs.getPluginSettingsObject()
+        when (def.id) {
+            "DoubleTapAction" -> showSingleInputDialog(
+                title = def.name,
+                hint = "Emoji phản ứng nhanh (ví dụ: 👍, ❤️, 😂)",
+                initial = cur.optString("quickReactEmoji", "👍")
+            ) { v ->
+                AppPrefs.updatePluginSettings { it.put("quickReactEmoji", v.trim().ifBlank { "👍" }) }
+            }
+            "NoReplyMention" -> showSingleInputDialog(
+                title = def.name,
+                hint = "Danh sách ngoại lệ cách nhau bằng dấu phẩy",
+                initial = cur.optString("noReplyMentionExceptions", "")
+            ) { v ->
+                AppPrefs.updatePluginSettings { it.put("noReplyMentionExceptions", v.trim()) }
+            }
+            "QuickMacros" -> showSingleInputDialog(
+                title = def.name,
+                hint = "JSON phím tắt (ví dụ: {\";ok\":\"Ok bạn ơi!\"})",
+                initial = cur.optString("quickMacros", "{}"),
+                multiline = true
+            ) { v ->
+                try {
+                    JSONObject(v)
+                    AppPrefs.updatePluginSettings { it.put("quickMacros", v.trim()) }
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Định dạng JSON chưa đúng.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            "KeywordHighlighter" -> showSingleInputDialog(
+                title = def.name,
+                hint = "Từ khóa cần báo (cách nhau bằng dấu phẩy)",
+                initial = cur.optString("keywords", "")
+            ) { v ->
+                AppPrefs.updatePluginSettings { it.put("keywords", v.trim()) }
+            }
+            "HideBlockedMessages" -> showSingleInputDialog(
+                title = def.name,
+                hint = "Tên hoặc ID muốn ẩn riêng (cách nhau bằng dấu phẩy)",
+                initial = cur.optString("softIgnoreList", "")
+            ) { v ->
+                AppPrefs.updatePluginSettings { it.put("softIgnoreList", v.trim()) }
+            }
+            "LocalNicknames" -> showSingleInputDialog(
+                title = def.name,
+                hint = "JSON biệt danh (ví dụ: {\"ten_cu\":\"Biệt danh\"})",
+                initial = cur.optString("localNicknames", "{}"),
+                multiline = true
+            ) { v ->
+                try {
+                    JSONObject(v)
+                    AppPrefs.updatePluginSettings { it.put("localNicknames", v.trim()) }
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Định dạng JSON chưa đúng.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            "CustomTimestamps" -> {
+                val labels = arrayOf("24 giờ (HH:mm DD/MM)", "Tương đối (5p trước, 2g trước)")
+                val selected = if (cur.optString("timestampMode", "24h") == "relative") 1 else 0
+                AlertDialog.Builder(this)
+                    .setTitle(def.name)
+                    .setSingleChoiceItems(labels, selected) { dlg, idx ->
+                        AppPrefs.updatePluginSettings { it.put("timestampMode", if (idx == 1) "relative" else "24h") }
+                        CordBubbleApp.instance.notifyStyleChanged()
+                        dlg.dismiss()
+                    }
+                    .setNegativeButton(R.string.btn_cancel, null)
+                    .show()
+            }
+            "TypographyControl" -> {
+                val wrap = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(40, 24, 40, 12)
+                }
+                val etFont = EditText(this).apply {
+                    hint = "Phông chữ: system / sans / serif / mono"
+                    setText(cur.optString("fontFamily", "system"))
+                    setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
+                    setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
+                }
+                val etRad = EditText(this).apply {
+                    hint = "Độ bo góc (0 - 20 px)"
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    setText(cur.optInt("messageRadiusPx", 8).toString())
+                    setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
+                    setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
+                }
+                wrap.addView(etFont)
+                wrap.addView(etRad)
+                AlertDialog.Builder(this)
+                    .setTitle(def.name)
+                    .setView(wrap)
+                    .setPositiveButton(R.string.btn_save) { _, _ ->
+                        val fam = etFont.text.toString().trim().lowercase().takeIf { it in setOf("system", "sans", "serif", "mono") } ?: "system"
+                        val rad = etRad.text.toString().toIntOrNull()?.coerceIn(0, 20) ?: 8
+                        AppPrefs.updatePluginSettings {
+                            it.put("fontFamily", fam)
+                            it.put("messageRadiusPx", rad)
+                        }
+                        CordBubbleApp.instance.notifyStyleChanged()
+                    }
+                    .setNegativeButton(R.string.btn_cancel, null)
+                    .show()
+            }
+            "CustomChatWallpaper" -> {
+                val wrap = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(40, 24, 40, 12)
+                }
+                val etDim = EditText(this).apply {
+                    hint = "Độ tối ảnh nền (0 - 90%)"
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    setText(cur.optInt("wallpaperDimPercent", 55).toString())
+                    setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
+                    setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
+                }
+                val etBlur = EditText(this).apply {
+                    hint = "Độ mờ ảnh nền (0 - 16 px)"
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    setText(cur.optInt("wallpaperBlurPx", 2).toString())
+                    setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
+                    setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
+                }
+                wrap.addView(etDim)
+                wrap.addView(etBlur)
+                AlertDialog.Builder(this)
+                    .setTitle(def.name)
+                    .setView(wrap)
+                    .setPositiveButton(R.string.btn_save) { _, _ ->
+                        val dim = etDim.text.toString().toIntOrNull()?.coerceIn(0, 90) ?: 55
+                        val blur = etBlur.text.toString().toIntOrNull()?.coerceIn(0, 16) ?: 2
+                        AppPrefs.updatePluginSettings {
+                            it.put("wallpaperDimPercent", dim)
+                            it.put("wallpaperBlurPx", blur)
+                        }
+                        CordBubbleApp.instance.notifyStyleChanged()
+                    }
+                    .setNeutralButton("Chọn ảnh") { _, _ ->
+                        wallpaperPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                    .setNegativeButton("Xóa ảnh") { _, _ ->
+                        AppPrefs.clearChatWallpaper()
+                        AppPrefs.setPluginEnabled("CustomChatWallpaper", false)
+                        CordBubbleApp.instance.notifyStyleChanged()
+                        renderPluginList()
+                        Toast.makeText(this, R.string.msg_wallpaper_cleared, Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+        }
+    }
+
+    private fun showSingleInputDialog(
+        title: String,
+        hint: String,
+        initial: String,
+        multiline: Boolean = false,
+        onSave: (String) -> Unit
+    ) {
+        val input = EditText(this).apply {
+            setText(initial)
+            this.hint = hint
+            if (multiline) {
+                minLines = 4
+                maxLines = 10
+            }
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
+            setPadding(36, 28, 36, 28)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton(R.string.btn_save) { _, _ ->
+                onSave(input.text?.toString().orEmpty())
+                CordBubbleApp.instance.notifyStyleChanged()
+            }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
     }
 
     private fun showQuickCssDialog() {

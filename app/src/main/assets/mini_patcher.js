@@ -1364,6 +1364,7 @@
     // ---- Expose Unified Global Core ----
     window.__CordBubbleCore = {
         schemaVersion: SCHEMA_VERSION,
+        registerPlugin: registerPlugin,
         selectors: SELECTORS,
         query: queryFirst,
         queryAll: queryAll,
@@ -1398,6 +1399,7 @@
         applyRemoteRules: applyRemoteRules,
         setFrozen: setFrozen,
         applyConfig: applyConfig,
+        getConfig: function () { return bootConfig; },
         enterSafeMode: enterSafeMode,
         diagnostics: diagnostics,
         getDiagnosticsJson: function () {

@@ -41,7 +41,10 @@ object AppPrefs {
     private const val KEY_OTA_RULES_JSON = "ota_rules_json"
     private const val KEY_OTA_RULES_SYNC_MS = "ota_rules_sync_ms"
     private const val KEY_CORE_BOOT_CRASH_COUNT = "core_boot_crash_count"
+    private const val KEY_PLUGIN_SETTINGS_JSON = "plugin_settings_json"
+    private const val KEY_WALLPAPER_PATH = "chat_wallpaper_path"
     private const val AVATAR_FILE_NAME = "custom_avatar.png"
+    private const val WALLPAPER_FILE_NAME = "chat_wallpaper.jpg"
 
     private lateinit var prefs: SharedPreferences
     private lateinit var filesDir: File
@@ -247,6 +250,120 @@ object AppPrefs {
         set(value) {
             prefs.edit().putInt(KEY_CORE_BOOT_CRASH_COUNT, value.coerceAtLeast(0)).apply()
         }
+
+    var pluginSettingsJson: String
+        get() = prefs.getString(KEY_PLUGIN_SETTINGS_JSON, null) ?: "{}"
+        set(value) {
+            prefs.edit().putString(KEY_PLUGIN_SETTINGS_JSON, value).apply()
+        }
+
+    var chatWallpaperPath: String?
+        get() = prefs.getString(KEY_WALLPAPER_PATH, null)?.takeIf { File(it).exists() }
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove(KEY_WALLPAPER_PATH).apply()
+            } else {
+                prefs.edit().putString(KEY_WALLPAPER_PATH, value).apply()
+            }
+        }
+
+    fun getPluginSettingsObject(): org.json.JSONObject {
+        val obj = try {
+            org.json.JSONObject(pluginSettingsJson)
+        } catch (_: Exception) {
+            org.json.JSONObject()
+        }
+        if (!obj.has("quickReactEmoji")) obj.put("quickReactEmoji", "👍")
+        if (!obj.has("noReplyMentionExceptions")) obj.put("noReplyMentionExceptions", "")
+        if (!obj.has("quickMacros")) {
+            obj.put("quickMacros", org.json.JSONObject().apply {
+                put(";dc", "https://discord.gg/")
+                put("/shrug", "¯\\_(ツ)_/¯")
+                put(";ok", "Ok bạn ơi!")
+            }.toString())
+        }
+        if (!obj.has("keywords")) obj.put("keywords", "")
+        if (!obj.has("softIgnoreList")) obj.put("softIgnoreList", "")
+        if (!obj.has("localNicknames")) obj.put("localNicknames", "{}")
+        if (!obj.has("timestampMode")) obj.put("timestampMode", "24h")
+        if (!obj.has("fontFamily")) obj.put("fontFamily", "system")
+        if (!obj.has("messageRadiusPx")) obj.put("messageRadiusPx", 8)
+        if (!obj.has("wallpaperDimPercent")) obj.put("wallpaperDimPercent", 55)
+        if (!obj.has("wallpaperBlurPx")) obj.put("wallpaperBlurPx", 2)
+        if (!obj.has("privacyBlurActive")) obj.put("privacyBlurActive", false)
+        if (!obj.has("readOnlyLockActive")) obj.put("readOnlyLockActive", false)
+        return obj
+    }
+
+    fun updatePluginSettings(mutator: (org.json.JSONObject) -> Unit) {
+        val obj = getPluginSettingsObject()
+        mutator(obj)
+        pluginSettingsJson = obj.toString()
+    }
+
+    fun saveChatWallpaperFromUri(context: Context, uri: Uri): String? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val maxDim = 960
+            var sampleSize = 1
+            while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDim * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val rawBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+            val scale = minOf(1f, maxDim.toFloat() / max(rawBitmap.width, rawBitmap.height).toFloat())
+            val finalBmp = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    rawBitmap,
+                    (rawBitmap.width * scale).toInt().coerceAtLeast(1),
+                    (rawBitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else rawBitmap
+            val target = File(filesDir, WALLPAPER_FILE_NAME)
+            FileOutputStream(target).use { out ->
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 76, out)
+            }
+            if (finalBmp !== rawBitmap) finalBmp.recycle()
+            rawBitmap.recycle()
+            chatWallpaperPath = target.absolutePath
+            cachedWallpaperDataUri = null
+            target.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun clearChatWallpaper() {
+        val file = File(filesDir, WALLPAPER_FILE_NAME)
+        if (file.exists()) file.delete()
+        chatWallpaperPath = null
+        cachedWallpaperDataUri = null
+    }
+
+    @Volatile
+    private var cachedWallpaperDataUri: String? = null
+
+    fun loadChatWallpaperDataUri(): String? {
+        val path = chatWallpaperPath ?: return null
+        cachedWallpaperDataUri?.let { return it }
+        return try {
+            val file = File(path)
+            if (!file.exists() || file.length() > 1_200_000L) return null
+            val b64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+            val uri = "data:image/jpeg;base64,$b64"
+            cachedWallpaperDataUri = uri
+            uri
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun getEnabledPluginsMap(): MutableMap<String, Boolean> {
         val map = com.cordbubble.app.core.patcher.PluginCatalog.defaultEnabledMap().toMutableMap()

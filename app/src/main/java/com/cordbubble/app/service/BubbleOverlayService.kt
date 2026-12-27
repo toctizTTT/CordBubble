@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -99,6 +100,9 @@ class BubbleOverlayService : Service(),
     private var btnPanelSidebar: ImageButton? = null
     private var panelProgress: ProgressBar? = null
     private var sessionWarningBanner: LinearLayout? = null
+    private var clipboardSuggestBanner: LinearLayout? = null
+    private var pendingClipImageUri: Uri? = null
+    private var lastPromptedClipUri: String = ""
     private var channelTabScroll: HorizontalScrollView? = null
     private var channelTabContainer: LinearLayout? = null
     private var panelBodyRow: LinearLayout? = null
@@ -482,6 +486,14 @@ class BubbleOverlayService : Service(),
         btnPanelSidebar = pView.findViewById(R.id.btnPanelSidebar)
         panelProgress = pView.findViewById(R.id.panelProgress)
         sessionWarningBanner = pView.findViewById(R.id.sessionWarningBanner)
+        clipboardSuggestBanner = pView.findViewById(R.id.clipboardSuggestBanner)
+        pView.findViewById<TextView>(R.id.btnClipPasteNow).setOnClickListener {
+            pastePendingClipboardImage()
+        }
+        pView.findViewById<ImageButton>(R.id.btnClipDismiss).setOnClickListener {
+            pendingClipImageUri = null
+            clipboardSuggestBanner?.visibility = View.GONE
+        }
         pView.findViewById<TextView>(R.id.btnBannerRelogin).setOnClickListener {
             collapsePanel()
             startActivity(
@@ -587,7 +599,10 @@ class BubbleOverlayService : Service(),
         landscapeRail?.setDestinations(
             destinations = listOf(
                 SwissCollapsibleRail.Destination("chat", getString(R.string.rail_chat), R.drawable.ic_channel_hash),
+                SwissCollapsibleRail.Destination("search", getString(R.string.rail_quick_switch), R.drawable.ic_search),
                 SwissCollapsibleRail.Destination("mark_read", getString(R.string.rail_mark_read), R.drawable.ic_check_done),
+                SwissCollapsibleRail.Destination("privacy_blur", getString(R.string.rail_privacy_blur), R.drawable.ic_eye_off),
+                SwissCollapsibleRail.Destination("readonly_lock", getString(R.string.rail_readonly_lock), R.drawable.ic_lock),
                 SwissCollapsibleRail.Destination("pin", getString(R.string.rail_pin), R.drawable.ic_pin_outline),
                 SwissCollapsibleRail.Destination("plugins", getString(R.string.rail_plugins), R.drawable.ic_grid_plugins),
                 SwissCollapsibleRail.Destination("settings", getString(R.string.rail_customize), R.drawable.ic_palette),
@@ -612,8 +627,20 @@ class BubbleOverlayService : Service(),
                     updateLandscapePaneSelection()
                     if (isPanelExpanded) updatePanelGeometry()
                 }
+                "search" -> {
+                    showQuickSwitcherDialog()
+                    landscapeRail?.setSelected(if (isLandscapeSettingsTabActive) "settings" else "chat")
+                }
                 "mark_read" -> {
                     triggerMarkCurrentChannelRead()
+                    landscapeRail?.setSelected(if (isLandscapeSettingsTabActive) "settings" else "chat")
+                }
+                "privacy_blur" -> {
+                    togglePrivacyBlurMode()
+                    landscapeRail?.setSelected(if (isLandscapeSettingsTabActive) "settings" else "chat")
+                }
+                "readonly_lock" -> {
+                    toggleReadOnlyLock()
                     landscapeRail?.setSelected(if (isLandscapeSettingsTabActive) "settings" else "chat")
                 }
                 "pin" -> {
@@ -1041,13 +1068,55 @@ class BubbleOverlayService : Service(),
             }
             popup.menu.add(Menu.NONE, 100 + index, index, label)
         }
+        val quickSwitchId = 9003
+        val privacyId = 9004
+        val readOnlyId = 9005
+        val exportTxtId = 9006
+        val exportMdId = 9007
+        val pluginsId = 9008
         val manageId = 9001
         val browserId = 9002
+        popup.menu.add(Menu.NONE, quickSwitchId, 890, getString(R.string.menu_quick_switch))
+        val blurOn = AppPrefs.getEnabledPluginsMap()["PrivacyBlurMode"] == true && AppPrefs.getPluginSettingsObject().optBoolean("privacyBlurActive", true)
+        popup.menu.add(Menu.NONE, privacyId, 891, if (blurOn) getString(R.string.menu_privacy_blur_off) else getString(R.string.menu_privacy_blur_on))
+        val lockOn = AppPrefs.getEnabledPluginsMap()["ReadOnlyLock"] == true && AppPrefs.getPluginSettingsObject().optBoolean("readOnlyLockActive", true)
+        popup.menu.add(Menu.NONE, readOnlyId, 892, if (lockOn) getString(R.string.menu_readonly_off) else getString(R.string.menu_readonly_on))
+        popup.menu.add(Menu.NONE, exportTxtId, 893, getString(R.string.menu_export_txt))
+        popup.menu.add(Menu.NONE, exportMdId, 894, getString(R.string.menu_export_md))
+        popup.menu.add(Menu.NONE, pluginsId, 895, getString(R.string.btn_manage_plugins))
         popup.menu.add(Menu.NONE, manageId, 900, getString(R.string.menu_manage_pinned))
         popup.menu.add(Menu.NONE, browserId, 901, getString(R.string.overlay_open_browser))
 
         popup.setOnMenuItemClickListener { item ->
             when {
+                item.itemId == quickSwitchId -> {
+                    showQuickSwitcherDialog()
+                    true
+                }
+                item.itemId == privacyId -> {
+                    togglePrivacyBlurMode()
+                    true
+                }
+                item.itemId == readOnlyId -> {
+                    toggleReadOnlyLock()
+                    true
+                }
+                item.itemId == exportTxtId -> {
+                    exportChannelChat("txt")
+                    true
+                }
+                item.itemId == exportMdId -> {
+                    exportChannelChat("md")
+                    true
+                }
+                item.itemId == pluginsId -> {
+                    collapsePanel()
+                    startActivity(
+                        Intent(this, PluginManagerActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    true
+                }
                 item.itemId == manageId -> {
                     collapsePanel()
                     startActivity(
@@ -1071,6 +1140,138 @@ class BubbleOverlayService : Service(),
             }
         }
         popup.show()
+    }
+
+    private fun togglePrivacyBlurMode() {
+        val current = AppPrefs.getEnabledPluginsMap()["PrivacyBlurMode"] == true &&
+            AppPrefs.getPluginSettingsObject().optBoolean("privacyBlurActive", true)
+        val next = !current
+        AppPrefs.setPluginEnabled("PrivacyBlurMode", next)
+        AppPrefs.updatePluginSettings { it.put("privacyBlurActive", next) }
+        webEngine?.applyCoreBootConfigNow()
+        Toast.makeText(
+            themedContext,
+            if (next) R.string.msg_privacy_blur_on else R.string.msg_privacy_blur_off,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun toggleReadOnlyLock() {
+        val current = AppPrefs.getEnabledPluginsMap()["ReadOnlyLock"] == true &&
+            AppPrefs.getPluginSettingsObject().optBoolean("readOnlyLockActive", true)
+        val next = !current
+        AppPrefs.setPluginEnabled("ReadOnlyLock", next)
+        AppPrefs.updatePluginSettings { it.put("readOnlyLockActive", next) }
+        webEngine?.applyCoreBootConfigNow()
+        Toast.makeText(
+            themedContext,
+            if (next) R.string.msg_readonly_on else R.string.msg_readonly_off,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun showQuickSwitcherDialog() {
+        if (AppPrefs.getEnabledPluginsMap()["NativeQuickSwitcher"] == false) return
+        val engine = webEngine ?: return
+        engine.queryCachedChannels { rawJson ->
+            val entries = linkedMapOf<String, String>()
+            PinnedChannelStore.getAll().forEach { entries[it.path] = "[Ghim] ${it.name}" }
+            recentChannels.forEach { if (!entries.containsKey(it.path)) entries[it.path] = it.title }
+            try {
+                val arr = org.json.JSONArray(rawJson)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val p = o.optString("path", "")
+                    val t = o.optString("title", "DM")
+                    if (p.startsWith("/channels") && !entries.containsKey(p)) entries[p] = t
+                }
+            } catch (_: Exception) {
+            }
+            val list = entries.entries.toList()
+            val items = list.map { it.value }.toTypedArray()
+            if (items.isEmpty()) return@queryCachedChannels
+            try {
+                val dialog = android.app.AlertDialog.Builder(themedContext)
+                    .setTitle(R.string.menu_quick_switch)
+                    .setItems(items) { _, idx ->
+                        val chosen = list.getOrNull(idx) ?: return@setItems
+                        switchToChannelPath(chosen.key, chosen.value.removePrefix("[Ghim] ").trim(), null)
+                    }
+                    .setNegativeButton(R.string.btn_cancel, null)
+                    .create()
+                dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                dialog.show()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun exportChannelChat(format: String) {
+        val engine = webEngine ?: return
+        engine.exportCurrentChannel(format) { rawJson ->
+            try {
+                val obj = org.json.JSONObject(rawJson)
+                val content = obj.optString("content", "")
+                if (content.isBlank()) {
+                    Toast.makeText(themedContext, R.string.msg_export_empty, Toast.LENGTH_SHORT).show()
+                    return@exportCurrentChannel
+                }
+                val ext = if (format == "md") "md" else "txt"
+                val safeTitle = obj.optString("title", "chat").replace(Regex("[^A-Za-z0-9_-]"), "_").take(36).ifBlank { "chat" }
+                val exportDir = java.io.File(cacheDir, "exports").apply { if (!exists()) mkdirs() }
+                val outFile = java.io.File(exportDir, "${safeTitle}_${System.currentTimeMillis()}.$ext")
+                outFile.writeText(content, Charsets.UTF_8)
+                val fpUri = androidx.core.content.FileProvider.getUriForFile(
+                    this,
+                    "${packageName}.fileprovider",
+                    outFile
+                )
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = if (ext == "md") "text/markdown" else "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, fpUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                collapsePanel()
+                startActivity(Intent.createChooser(share, getString(R.string.menu_export_txt)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+                Toast.makeText(themedContext, R.string.msg_export_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun checkClipboardImageSuggestion() {
+        if (AppPrefs.getEnabledPluginsMap()["ClipboardImageBridge"] == false) {
+            clipboardSuggestBanner?.visibility = View.GONE
+            return
+        }
+        val meta = com.cordbubble.app.core.patcher.CoreBridgeHelper.readClipboardImageMeta(this)
+        if (meta != null && meta.first.toString() != lastPromptedClipUri) {
+            pendingClipImageUri = meta.first
+            lastPromptedClipUri = meta.first.toString()
+            clipboardSuggestBanner?.visibility = View.VISIBLE
+        } else if (meta == null) {
+            pendingClipImageUri = null
+            clipboardSuggestBanner?.visibility = View.GONE
+        }
+    }
+
+    private fun pastePendingClipboardImage() {
+        val uri = pendingClipImageUri ?: return
+        clipboardSuggestBanner?.visibility = View.GONE
+        pendingClipImageUri = null
+        com.cordbubble.app.core.patcher.CoreBridgeHelper.encodeClipboardImageBase64(this, uri) { b64, mime ->
+            if (b64.isNullOrBlank()) {
+                Toast.makeText(themedContext, R.string.msg_clip_paste_fail, Toast.LENGTH_SHORT).show()
+                return@encodeClipboardImageBase64
+            }
+            webEngine?.pasteClipboardImage(b64, mime, "clip_${System.currentTimeMillis()}.jpg") { ok ->
+                Toast.makeText(
+                    themedContext,
+                    if (ok) R.string.msg_clip_paste_ok else R.string.msg_clip_paste_fail,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     private fun triggerMarkCurrentChannelRead() {
@@ -1301,6 +1502,7 @@ class BubbleOverlayService : Service(),
         hasUnreadDot = false
         renderUnreadBadge(AppPrefs.styleConfig)
         updateHeaderIconsState()
+        checkClipboardImageSuggestion()
     }
 
     private fun collapsePanel() {

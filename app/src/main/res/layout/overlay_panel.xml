@@ -185,6 +185,56 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- Clipboard Image Suggestion Bar (hidden unless image detected on clipboard) -->
+        <LinearLayout
+            android:id="@+id/clipboardSuggestBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/bg_surface"
+            android:gravity="center_vertical"
+            android:minHeight="40dp"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/clip_image_suggest"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnClipPasteNow"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_chip_active"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="@string/btn_paste_image"
+                android:textColor="@color/text_on_brand"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnClipDismiss"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/btn_cancel"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_close"
+                android:tint="@color/overlay_text_muted" />
+        </LinearLayout>
+
         <!-- Body Row: Linear vertical in Portrait, 2-Column Split in Landscape -->
         <LinearLayout
             android:id="@+id/panelBodyRow"

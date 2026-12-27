@@ -313,4 +313,36 @@
     <string name="msg_mark_read_done">Đã đánh dấu đã đọc kênh hiện tại.</string>
     <string name="msg_mark_read_unavailable">Chưa tìm thấy nút đánh dấu đã đọc trên trang này.</string>
     <string name="msg_safe_mode_auto">Đã tự bật Chế độ an toàn để tránh lỗi hiển thị Discord.</string>
+
+    <!-- Phase 2 Messaging, Privacy & QOL -->
+    <string name="plugins_cat_messaging">Nhắn tin</string>
+    <string name="plugins_cat_privacy">Riêng tư</string>
+    <string name="rail_quick_switch">Tìm kênh</string>
+    <string name="rail_privacy_blur">Làm mờ</string>
+    <string name="rail_readonly_lock">Khóa nhập</string>
+    <string name="menu_quick_switch">Tìm nhanh kênh</string>
+    <string name="menu_privacy_blur_on">Bật làm mờ chống nhìn trộm</string>
+    <string name="menu_privacy_blur_off">Tắt làm mờ chống nhìn trộm</string>
+    <string name="menu_readonly_on">Khóa tạm ô nhập khi chơi game</string>
+    <string name="menu_readonly_off">Mở khóa ô nhập tin nhắn</string>
+    <string name="menu_export_txt">Xuất đoạn chat (.txt)</string>
+    <string name="menu_export_md">Xuất đoạn chat (.md)</string>
+    <string name="msg_privacy_blur_on">Đã làm mờ nội dung. Chạm giữ tin nhắn để xem tạm.</string>
+    <string name="msg_privacy_blur_off">Đã tắt chế độ làm mờ.</string>
+    <string name="msg_readonly_on">Đã khóa tạm ô nhập và nút gọi.</string>
+    <string name="msg_readonly_off">Đã mở lại ô nhập tin nhắn.</string>
+    <string name="msg_export_empty">Chưa có tin nhắn nào đang hiển thị để xuất.</string>
+    <string name="msg_export_failed">Không xuất được tệp đoạn chat.</string>
+    <string name="clip_image_suggest">Phát hiện ảnh trong khay nhớ tạm</string>
+    <string name="btn_paste_image">Dán ảnh</string>
+    <string name="msg_clip_paste_ok">Đã dán ảnh vào khung nhập.</string>
+    <string name="msg_clip_paste_fail">Chưa dán được ảnh. Hãy chạm vào ô nhập rồi thử lại.</string>
+    <string name="btn_configure">Cấu hình</string>
+    <string name="btn_backup_export">Sao lưu JSON</string>
+    <string name="btn_backup_import">Khôi phục JSON</string>
+    <string name="msg_backup_saved">Đã sao lưu toàn bộ cấu hình và tiện ích.</string>
+    <string name="msg_backup_restored">Đã khôi phục toàn bộ cấu hình thành công.</string>
+    <string name="msg_backup_failed">Tệp sao lưu không hợp lệ hoặc không đọc được.</string>
+    <string name="msg_wallpaper_saved">Đã cập nhật ảnh nền khung chat.</string>
+    <string name="msg_wallpaper_cleared">Đã xóa ảnh nền khung chat.</string>
 </resources>

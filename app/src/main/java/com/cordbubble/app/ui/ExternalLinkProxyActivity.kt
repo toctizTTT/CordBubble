@@ -15,7 +15,8 @@ class ExternalLinkProxyActivity : AppCompatActivity() {
         val rawUrl = intent.getStringExtra(EXTRA_URL)
         if (!rawUrl.isNullOrBlank()) {
             try {
-                val uri = Uri.parse(rawUrl)
+                val cleanedUrl = com.cordbubble.app.core.patcher.CoreBridgeHelper.cleanTrackingUrl(rawUrl)
+                val uri = Uri.parse(cleanedUrl)
                 val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                     addCategory(Intent.CATEGORY_BROWSABLE)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

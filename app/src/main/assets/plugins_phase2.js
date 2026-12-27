@@ -1,0 +1,1323 @@
+(function () {
+    "use strict";
+
+    var core = window.__CordBubbleCore;
+    if (!core || typeof core.registerPlugin !== "function") return;
+    if (window.__cbPhase2Installed) return;
+    window.__cbPhase2Installed = true;
+
+    function getCfg() {
+        try { return (core.getConfig && core.getConfig()) || window.__CORDBUBBLE_BOOT_CONFIG__ || {}; }
+        catch (_e) { return {}; }
+    }
+    function getSettings() {
+        var c = getCfg();
+        return (c && c.pluginSettings && typeof c.pluginSettings === "object") ? c.pluginSettings : {};
+    }
+    function post(payload) {
+        try {
+            if (window.CordBubbleBridge && typeof window.CordBubbleBridge.postMessage === "function") {
+                window.CordBubbleBridge.postMessage(JSON.stringify(payload));
+            }
+        } catch (_e) {}
+    }
+    function copyTextSafe(text) {
+        var s = String(text || "");
+        if (!s) return;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(s).catch(function () { post({ type: "copy_text", text: s }); });
+            } else {
+                post({ type: "copy_text", text: s });
+            }
+        } catch (_e) {
+            post({ type: "copy_text", text: s });
+        }
+        post({ type: "haptic", kind: "tick" });
+    }
+    function parseCsv(val) {
+        return String(val || "").split(/[,;\n]/).map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean);
+    }
+    function parseJsonMap(raw) {
+        if (raw && typeof raw === "object") return raw;
+        try {
+            var o = JSON.parse(String(raw || "{}"));
+            return (o && typeof o === "object") ? o : {};
+        } catch (_e) { return {}; }
+    }
+    function getComposer() {
+        return document.querySelector('[role="textbox"][contenteditable="true"], [class*="slateTextArea_"][contenteditable="true"]');
+    }
+    function insertIntoComposer(text) {
+        var box = getComposer();
+        if (!box) return false;
+        try {
+            box.focus();
+            document.execCommand("insertText", false, String(text));
+            return true;
+        } catch (_e) { return false; }
+    }
+    function getMessageText(itemEl) {
+        if (!itemEl) return "";
+        var content = itemEl.querySelector('[id^="message-content-"], [class*="messageContent_"]');
+        return content ? (content.textContent || "").trim() : "";
+    }
+    function getMessageMeta(itemEl) {
+        var id = "";
+        var chId = "";
+        var m = String((itemEl && itemEl.id) || "").match(/chat-messages-(\d+)-(\d+)/);
+        if (m) { chId = m[1]; id = m[2]; }
+        var guildMatch = String(location.pathname || "").match(/^\/channels\/(@me|\d+)\//);
+        var guildId = guildMatch ? guildMatch[1] : "@me";
+        var img = itemEl ? itemEl.querySelector('img[src*="/avatars/"]') : null;
+        var um = img ? String(img.src || "").match(/\/avatars\/(\d+)\//) : null;
+        var authorEl = itemEl ? itemEl.querySelector('[class*="username_"]') : null;
+        return {
+            messageId: id,
+            channelId: chId,
+            guildId: guildId,
+            userId: um ? um[1] : "",
+            author: authorEl ? (authorEl.textContent || "").trim() : "",
+            link: (id && chId) ? ("https://discord.com/channels/" + guildId + "/" + chId + "/" + id) : location.href
+        };
+    }
+
+    // 1. SwipeToReply
+    var swipeStart = null;
+    var swipeTouchStart = null, swipeTouchEnd = null;
+    core.registerPlugin({
+        id: "SwipeToReply",
+        name: "Vuốt ngang để trả lời",
+        description: "Vuốt trên khối tin nhắn để mở trả lời kèm rung nhẹ.",
+        category: "messaging",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            swipeTouchStart = function (e) {
+                if (!e.touches || e.touches.length !== 1) { swipeStart = null; return; }
+                var msg = e.target && e.target.closest ? e.target.closest('[id^="chat-messages-"]') : null;
+                if (!msg) { swipeStart = null; return; }
+                swipeStart = { el: msg, x: e.touches[0].clientX, y: e.touches[0].clientY };
+            };
+            swipeTouchEnd = function (e) {
+                if (!swipeStart || !e.changedTouches || !e.changedTouches.length) return;
+                var dx = e.changedTouches[0].clientX - swipeStart.x;
+                var dy = Math.abs(e.changedTouches[0].clientY - swipeStart.y);
+                var msgEl = swipeStart.el;
+                swipeStart = null;
+                if (Math.abs(dx) < 56 || dy > 28) return;
+                var meta = getMessageMeta(msgEl);
+                try {
+                    var dispatcher = ctx.findStore("FluxDispatcher");
+                    var channelStore = ctx.findStore("ChannelStore");
+                    var ch = channelStore && channelStore.getChannel ? channelStore.getChannel(meta.channelId) : null;
+                    var replyBtn = msgEl.querySelector('[aria-label*="Reply" i], [aria-label*="Trả lời" i]');
+                    if (replyBtn) {
+                        replyBtn.click();
+                    } else if (dispatcher && ch && meta.messageId) {
+                        dispatcher.dispatch({
+                            type: "CREATE_PENDING_REPLY",
+                            channel: ch,
+                            message: { id: meta.messageId, channel_id: meta.channelId, author: { id: meta.userId, username: meta.author } },
+                            shouldMention: false,
+                            showMentionToggle: true
+                        });
+                    }
+                    post({ type: "haptic", kind: "tick" });
+                } catch (err) { ctx.recordError(err); }
+            };
+            document.addEventListener("touchstart", swipeTouchStart, { passive: true });
+            document.addEventListener("touchend", swipeTouchEnd, { passive: true });
+        },
+        onUnmount: function () {
+            if (swipeTouchStart) document.removeEventListener("touchstart", swipeTouchStart);
+            if (swipeTouchEnd) document.removeEventListener("touchend", swipeTouchEnd);
+            swipeTouchStart = null; swipeTouchEnd = null;
+        }
+    });
+
+    // 2. DoubleTapAction
+    var dblTapHandler = null;
+    var lastTap = { id: "", t: 0 };
+    core.registerPlugin({
+        id: "DoubleTapAction",
+        name: "Chạm đúp sửa tin hoặc thả cảm xúc",
+        description: "Chạm 2 lần tin của mình để sửa, tin người khác để thả emoji nhanh.",
+        category: "messaging",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            dblTapHandler = function (e) {
+                var target = e.target;
+                if (!target || !target.closest || target.closest("button,a,input,textarea,.cb-msg-bar,.cb-tr-btn")) return;
+                var msgEl = target.closest('[id^="chat-messages-"]');
+                if (!msgEl) return;
+                var now = Date.now();
+                var meta = getMessageMeta(msgEl);
+                if (!meta.messageId) return;
+                if (lastTap.id === meta.messageId && (now - lastTap.t) < 320) {
+                    lastTap = { id: "", t: 0 };
+                    var userStore = ctx.findStore("UserStore");
+                    var me = userStore && userStore.getCurrentUser ? userStore.getCurrentUser() : null;
+                    var isSelf = !!(me && meta.userId && String(me.id) === meta.userId);
+                    if (isSelf) {
+                        var editBtn = msgEl.querySelector('[aria-label*="Edit" i], [aria-label*="Chỉnh sửa" i]');
+                        if (editBtn) { editBtn.click(); post({ type: "haptic", kind: "tick" }); }
+                    } else {
+                        var emoji = String(getSettings().quickReactEmoji || "👍");
+                        var reactBtn = msgEl.querySelector('[aria-label*="Add Reaction" i], [aria-label*="thêm biểu cảm" i]');
+                        if (reactBtn) {
+                            reactBtn.click();
+                            setTimeout(function () {
+                                var cand = document.querySelector('[aria-label*="' + emoji.replace(/"/g, "") + '"], [data-name*="' + emoji.replace(/"/g, "") + '"]');
+                                if (cand) cand.click();
+                            }, 180);
+                        } else {
+                            copyTextSafe(emoji);
+                        }
+                        post({ type: "haptic", kind: "tick" });
+                    }
+                } else {
+                    lastTap = { id: meta.messageId, t: now };
+                }
+            };
+            document.addEventListener("click", dblTapHandler, true);
+        },
+        onUnmount: function () {
+            if (dblTapHandler) document.removeEventListener("click", dblTapHandler, true);
+            dblTapHandler = null;
+        }
+    });
+
+    // 3. QuickMessageToolbar
+    var msgBarClick = null;
+    core.registerPlugin({
+        id: "QuickMessageToolbar",
+        name: "Thanh sao chép nhanh trên tin nhắn",
+        description: "Nút 1 chạm chép chữ, chép văn bản gốc, chép liên kết tin hoặc ID người gửi.",
+        category: "messaging",
+        defaultEnabled: true,
+        styles:
+            ".cb-msg-bar{display:inline-flex;gap:4px;margin-top:4px;flex-wrap:wrap;}" +
+            ".cb-msg-btn{background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:3px 7px;cursor:pointer;}" +
+            ".cb-msg-btn:active{background:#FFFFFF;color:#0A0A0A;}",
+        onMount: function () {
+            msgBarClick = function (e) {
+                var target = e.target;
+                if (!target || !target.closest || target.closest("button,a,input,textarea,.cb-msg-bar,.cb-tr-btn")) return;
+                var msgEl = target.closest('[id^="chat-messages-"]');
+                if (!msgEl) return;
+                var prev = document.querySelectorAll(".cb-msg-bar");
+                for (var i = 0; i < prev.length; i++) {
+                    if (prev[i].parentNode && prev[i].parentNode !== msgEl) prev[i].parentNode.removeChild(prev[i]);
+                }
+                var existing = msgEl.querySelector(".cb-msg-bar");
+                if (existing) { existing.parentNode.removeChild(existing); return; }
+                var meta = getMessageMeta(msgEl);
+                var text = getMessageText(msgEl);
+                var bar = document.createElement("div");
+                bar.className = "cb-msg-bar";
+                [
+                    { label: "Chép", val: text },
+                    { label: "Gốc", val: (msgEl.querySelector('[class*="messageContent_"]') ? (msgEl.querySelector('[class*="messageContent_"]').innerText || text) : text) },
+                    { label: "Link", val: meta.link },
+                    { label: "ID", val: meta.userId || meta.messageId }
+                ].forEach(function (act) {
+                    var b = document.createElement("button");
+                    b.type = "button";
+                    b.className = "cb-msg-btn";
+                    b.textContent = act.label;
+                    b.addEventListener("click", function (ev) {
+                        ev.stopPropagation();
+                        copyTextSafe(act.val);
+                        b.textContent = "Đã chép";
+                        setTimeout(function () { b.textContent = act.label; }, 900);
+                    });
+                    bar.appendChild(b);
+                });
+                msgEl.appendChild(bar);
+            };
+            document.addEventListener("contextmenu", msgBarClick, true);
+        },
+        onUnmount: function () {
+            if (msgBarClick) document.removeEventListener("contextmenu", msgBarClick, true);
+            msgBarClick = null;
+            var bars = document.querySelectorAll(".cb-msg-bar");
+            for (var i = 0; i < bars.length; i++) if (bars[i].parentNode) bars[i].parentNode.removeChild(bars[i]);
+        }
+    });
+
+    // 4. NoReplyMention
+    core.registerPlugin({
+        id: "NoReplyMention",
+        name: "Tự tắt nhắc tên khi trả lời",
+        description: "Gạt @BẬT thành @TẮT khi trả lời tin nhắn, trừ ngoại lệ.",
+        category: "messaging",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var toggle = document.querySelector('[class*="mentionButton_"][aria-checked="true"], [class*="replyBar_"] [class*="mentionButton_"]');
+                if (!toggle || toggle.dataset.cbNoMention === "1") return;
+                var exceptions = parseCsv(getSettings().noReplyMentionExceptions);
+                var barText = ((toggle.closest('[class*="replyBar_"]') || document.body).textContent || "").toLowerCase();
+                for (var i = 0; i < exceptions.length; i++) {
+                    if (exceptions[i] && barText.indexOf(exceptions[i]) >= 0) return;
+                }
+                if (toggle.getAttribute("aria-checked") === "true" || /on|bật/i.test(toggle.textContent || "")) {
+                    toggle.dataset.cbNoMention = "1";
+                    try { toggle.click(); } catch (_e) {}
+                }
+            });
+        }
+    });
+
+    // 5. SilentTyping
+    var stOrigFetch = null, stOrigXhrOpen = null, stOrigXhrSend = null;
+    core.registerPlugin({
+        id: "SilentTyping",
+        name: "Ẩn trạng thái đang nhập",
+        description: "Chặn lời gọi startTyping để không hiện đang nhập...",
+        category: "privacy",
+        defaultEnabled: false,
+        onMount: function (ctx) {
+            ctx.hookExport(["startTyping"], function (mod) {
+                if (mod.__cbSilentWrapped) return;
+                mod.__cbSilentWrapped = true;
+                var orig = mod.startTyping;
+                mod.startTyping = function () {
+                    if (getCfg().enabledPlugins && getCfg().enabledPlugins.SilentTyping && !getCfg().safeMode) return;
+                    return orig && orig.apply(this, arguments);
+                };
+            });
+            if (window.fetch && !stOrigFetch) {
+                stOrigFetch = window.fetch.bind(window);
+                window.fetch = function (input, init) {
+                    var url = (typeof input === "string") ? input : (input && input.url ? input.url : "");
+                    if (!getCfg().safeMode && /\/channels\/\d+\/typing/i.test(url)) {
+                        return Promise.resolve(new Response("", { status: 204 }));
+                    }
+                    return stOrigFetch(input, init);
+                };
+            }
+            if (window.XMLHttpRequest && !stOrigXhrOpen) {
+                stOrigXhrOpen = XMLHttpRequest.prototype.open;
+                stOrigXhrSend = XMLHttpRequest.prototype.send;
+                XMLHttpRequest.prototype.open = function (method, url) {
+                    this.__cbBlockTyping = !getCfg().safeMode && /\/channels\/\d+\/typing/i.test(String(url || ""));
+                    return stOrigXhrOpen.apply(this, arguments);
+                };
+                XMLHttpRequest.prototype.send = function () {
+                    if (this.__cbBlockTyping) return;
+                    return stOrigXhrSend.apply(this, arguments);
+                };
+            }
+        },
+        onUnmount: function () {
+            if (stOrigFetch) { window.fetch = stOrigFetch; stOrigFetch = null; }
+            if (stOrigXhrOpen) { XMLHttpRequest.prototype.open = stOrigXhrOpen; stOrigXhrOpen = null; }
+            if (stOrigXhrSend) { XMLHttpRequest.prototype.send = stOrigXhrSend; stOrigXhrSend = null; }
+        }
+    });
+
+    // 6. SplitLargeMessages (manual confirm per chunk OR attach .txt — zero auto-spam!)
+    var splitQueue = [];
+    var splitListener = null;
+    core.registerPlugin({
+        id: "SplitLargeMessages",
+        name: "Tự tách tin nhắn quá dài",
+        description: "Khi vượt 2000 ký tự, cho chọn chèn từng đoạn hoặc đính kèm tệp .txt.",
+        category: "messaging",
+        defaultEnabled: true,
+        styles:
+            ".cb-split-bar{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#141414;border:1px solid #262626;border-radius:6px;margin:4px 8px;font-size:11px;color:#FAFAFA;}" +
+            ".cb-split-bar button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:4px 8px;font-size:10.5px;font-weight:700;cursor:pointer;}",
+        onMount: function () {
+            function showSplitBar(fullText) {
+                var old = document.querySelector(".cb-split-bar");
+                if (old && old.parentNode) old.parentNode.removeChild(old);
+                var form = document.querySelector('form[class*="form_"]');
+                if (!form) return;
+                var bar = document.createElement("div");
+                bar.className = "cb-split-bar";
+                var info = document.createElement("span");
+                info.style.flex = "1";
+                var chunks = [];
+                var rem = fullText;
+                while (rem.length > 0) {
+                    if (rem.length <= 1900) { chunks.push(rem); break; }
+                    var cut = rem.lastIndexOf("\n", 1900);
+                    if (cut < 800) cut = rem.lastIndexOf(" ", 1900);
+                    if (cut < 800) cut = 1900;
+                    chunks.push(rem.slice(0, cut));
+                    rem = rem.slice(cut).trimStart();
+                }
+                splitQueue = chunks;
+                info.textContent = "Tin dài " + fullText.length + " ký tự (" + chunks.length + " đoạn).";
+                var btnNext = document.createElement("button");
+                btnNext.type = "button";
+                btnNext.textContent = "Chèn đoạn 1/" + chunks.length;
+                var idx = 0;
+                btnNext.addEventListener("click", function () {
+                    var box = getComposer();
+                    if (!box || idx >= splitQueue.length) return;
+                    box.focus();
+                    document.execCommand("selectAll", false, null);
+                    document.execCommand("insertText", false, splitQueue[idx]);
+                    idx += 1;
+                    if (idx >= splitQueue.length) {
+                        if (bar.parentNode) bar.parentNode.removeChild(bar);
+                    } else {
+                        btnNext.textContent = "Chèn đoạn " + (idx + 1) + "/" + splitQueue.length;
+                    }
+                });
+                var btnTxt = document.createElement("button");
+                btnTxt.type = "button";
+                btnTxt.textContent = "Gửi .txt";
+                btnTxt.addEventListener("click", function () {
+                    try {
+                        var file = new File([fullText], "message_" + Date.now() + ".txt", { type: "text/plain" });
+                        var dt = new DataTransfer();
+                        dt.items.add(file);
+                        var box = getComposer();
+                        if (box) box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+                        if (bar.parentNode) bar.parentNode.removeChild(bar);
+                    } catch (_e) {}
+                });
+                var btnClose = document.createElement("button");
+                btnClose.type = "button";
+                btnClose.style.background = "#262626";
+                btnClose.style.color = "#FAFAFA";
+                btnClose.textContent = "Đóng";
+                btnClose.addEventListener("click", function () {
+                    if (bar.parentNode) bar.parentNode.removeChild(bar);
+                });
+                bar.appendChild(info);
+                bar.appendChild(btnNext);
+                bar.appendChild(btnTxt);
+                bar.appendChild(btnClose);
+                form.insertBefore(bar, form.firstChild);
+            }
+            splitListener = function (e) {
+                if (e.key !== "Enter" || e.shiftKey) return;
+                var box = getComposer();
+                if (!box || (e.target !== box && !box.contains(e.target))) return;
+                var txt = (box.innerText || box.textContent || "").trim();
+                if (txt.length > 2000) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    showSplitBar(txt);
+                }
+            };
+            document.addEventListener("keydown", splitListener, true);
+        },
+        onUnmount: function () {
+            if (splitListener) document.removeEventListener("keydown", splitListener, true);
+            splitListener = null;
+            var old = document.querySelector(".cb-split-bar");
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+        }
+    });
+
+    // 7. QuickMacros
+    var macroListener = null;
+    core.registerPlugin({
+        id: "QuickMacros",
+        name: "Gõ tắt tự bung câu",
+        description: "Tự thay thế câu tắt (;dc, /shrug, ;ok) trước khi gửi.",
+        category: "messaging",
+        defaultEnabled: true,
+        onMount: function () {
+            macroListener = function (e) {
+                if (e.key !== " " && e.key !== "Enter") return;
+                var box = getComposer();
+                if (!box || (e.target !== box && !box.contains(e.target))) return;
+                var macros = parseJsonMap(getSettings().quickMacros);
+                var sel = window.getSelection();
+                if (!sel || !sel.rangeCount) return;
+                var txt = (box.textContent || "");
+                for (var key in macros) {
+                    if (!key || !Object.prototype.hasOwnProperty.call(macros, key)) continue;
+                    if (txt.endsWith(key)) {
+                        var val = String(macros[key] || "");
+                        try {
+                            e.preventDefault();
+                            for (var d = 0; d < key.length; d++) document.execCommand("delete", false, null);
+                            document.execCommand("insertText", false, val + (e.key === " " ? " " : ""));
+                        } catch (_e) {}
+                        return;
+                    }
+                }
+            };
+            document.addEventListener("keydown", macroListener, true);
+        },
+        onUnmount: function () {
+            if (macroListener) document.removeEventListener("keydown", macroListener, true);
+            macroListener = null;
+        }
+    });
+
+    // 8. TimestampPicker (UI Slot)
+    core.registerPlugin({
+        id: "TimestampPicker",
+        name: "Chọn giờ tự đổi theo múi giờ",
+        description: "Nút nhỏ cạnh ô nhập chèn <t:unix:R>.",
+        category: "messaging",
+        defaultEnabled: true,
+        styles:
+            ".cb-ts-btn{height:28px;min-width:28px;padding:0 6px;margin-right:4px;border:1px solid #262626;border-radius:4px;background:#141414;color:#FAFAFA;font-size:11px;font-weight:700;cursor:pointer;}" +
+            ".cb-ts-pop{position:fixed;bottom:68px;left:12px;right:12px;z-index:1200;background:#141414;border:1px solid #262626;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;color:#FAFAFA;font-size:12px;}" +
+            ".cb-ts-row{display:flex;gap:6px;flex-wrap:wrap;}" +
+            ".cb-ts-row button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:6px 10px;font-weight:700;font-size:11px;cursor:pointer;}",
+        onMount: function (ctx) {
+            ctx.registerSlot("message-input-bar", "ts-picker", function () {
+                var btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "cb-ts-btn";
+                btn.textContent = "T";
+                btn.title = "Chèn mốc thời gian";
+                btn.addEventListener("click", function (ev) {
+                    ev.stopPropagation();
+                    var old = document.querySelector(".cb-ts-pop");
+                    if (old && old.parentNode) { old.parentNode.removeChild(old); return; }
+                    var pop = document.createElement("div");
+                    pop.className = "cb-ts-pop";
+                    var inp = document.createElement("input");
+                    inp.type = "datetime-local";
+                    inp.style.background = "#0A0A0A";
+                    inp.style.color = "#FAFAFA";
+                    inp.style.border = "1px solid #262626";
+                    inp.style.padding = "6px";
+                    var d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
+                    inp.value = d.toISOString().slice(0, 16);
+                    var row = document.createElement("div");
+                    row.className = "cb-ts-row";
+                    [
+                        { label: "Tương đối", fmt: "R" },
+                        { label: "Đầy đủ", fmt: "F" },
+                        { label: "Giờ", fmt: "t" },
+                        { label: "Ngày", fmt: "d" }
+                    ].forEach(function (f) {
+                        var b = document.createElement("button");
+                        b.type = "button";
+                        b.textContent = f.label;
+                        b.addEventListener("click", function () {
+                            var unix = Math.floor((new Date(inp.value).getTime() || Date.now()) / 1000);
+                            insertIntoComposer("<t:" + unix + ":" + f.fmt + ">");
+                            if (pop.parentNode) pop.parentNode.removeChild(pop);
+                        });
+                        row.appendChild(b);
+                    });
+                    var closeBtn = document.createElement("button");
+                    closeBtn.type = "button";
+                    closeBtn.style.background = "#262626";
+                    closeBtn.style.color = "#FAFAFA";
+                    closeBtn.textContent = "Đóng";
+                    closeBtn.addEventListener("click", function () {
+                        if (pop.parentNode) pop.parentNode.removeChild(pop);
+                    });
+                    row.appendChild(closeBtn);
+                    pop.appendChild(inp);
+                    pop.appendChild(row);
+                    document.body.appendChild(pop);
+                });
+                return btn;
+            });
+        },
+        onUnmount: function (ctx) {
+            if (ctx && ctx.unregisterSlot) ctx.unregisterSlot("message-input-bar", "ts-picker");
+            var old = document.querySelector(".cb-ts-pop");
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+        }
+    });
+
+    // 9. BetterCodeblocks
+    core.registerPlugin({
+        id: "BetterCodeblocks",
+        name: "Khung mã có nút chép nhanh",
+        description: "Nút Copy Code 1 chạm và cuộn ngang mượt không vỡ khung.",
+        category: "messaging",
+        defaultEnabled: true,
+        styles:
+            '[class*="messagesWrapper_"] pre{position:relative !important;max-width:100% !important;overflow-x:auto !important;white-space:pre !important;padding-top:26px !important;border:1px solid #262626 !important;border-radius:6px !important;}' +
+            ".cb-code-copy{position:absolute;top:4px;right:4px;z-index:5;background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:2px 6px;cursor:pointer;}",
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var pres = document.querySelectorAll('[class*="messagesWrapper_"] pre');
+                for (var i = 0; i < pres.length; i++) {
+                    var pre = pres[i];
+                    if (pre.querySelector(".cb-code-copy")) continue;
+                    var btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "cb-code-copy";
+                    btn.textContent = "Chép mã";
+                    (function (p, b) {
+                        b.addEventListener("click", function (ev) {
+                            ev.stopPropagation();
+                            var code = p.querySelector("code");
+                            copyTextSafe(code ? code.textContent : p.textContent);
+                            b.textContent = "Đã chép";
+                            setTimeout(function () { b.textContent = "Chép mã"; }, 1000);
+                        });
+                    })(pre, btn);
+                    pre.appendChild(btn);
+                }
+            });
+        },
+        onUnmount: function () {
+            var btns = document.querySelectorAll(".cb-code-copy");
+            for (var i = 0; i < btns.length; i++) if (btns[i].parentNode) btns[i].parentNode.removeChild(btns[i]);
+        }
+    });
+
+    // Shared URL rewriter for ClearURLs & FixMediaLinks
+    function rewriteUrlsInText(text, doClear, doFix) {
+        return String(text || "").replace(/https?:\/\/[^\s<>]+/g, function (raw) {
+            try {
+                var u = new URL(raw);
+                if (doFix) {
+                    var h = u.hostname.toLowerCase().replace(/^www\./, "");
+                    if (h === "x.com" || h === "twitter.com") u.hostname = "fxtwitter.com";
+                    else if (h === "tiktok.com") u.hostname = "vxtiktok.com";
+                    else if (h === "instagram.com") u.hostname = "ddinstagram.com";
+                }
+                if (doClear) {
+                    var dropKeys = ["si", "fbclid", "gclid", "dclid", "msclkid", "igsh", "igshid", "ref", "ref_src", "ref_url", "spm", "feature", "share_id", "ab_channel"];
+                    var toDel = [];
+                    u.searchParams.forEach(function (_, k) {
+                        var kl = k.toLowerCase();
+                        if (dropKeys.indexOf(kl) >= 0 || kl.indexOf("utm_") === 0 || kl.indexOf("mc_") === 0 || kl.indexOf("mtm_") === 0) {
+                            toDel.push(k);
+                        }
+                    });
+                    for (var i = 0; i < toDel.length; i++) u.searchParams.delete(toDel[i]);
+                }
+                return u.toString();
+            } catch (_e) { return raw; }
+        });
+    }
+
+    var urlPasteListener = null;
+    function ensureUrlPasteHook() {
+        if (urlPasteListener) return;
+        urlPasteListener = function (e) {
+            var en = getCfg().enabledPlugins || {};
+            var doClear = !!en.ClearURLs && !getCfg().safeMode;
+            var doFix = !!en.FixMediaLinks && !getCfg().safeMode;
+            if (!doClear && !doFix) return;
+            var box = getComposer();
+            if (!box || (e.target !== box && !box.contains(e.target))) return;
+            var raw = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+            if (!raw || raw.indexOf("http") < 0) return;
+            var next = rewriteUrlsInText(raw, doClear, doFix);
+            if (next !== raw) {
+                e.preventDefault();
+                insertIntoComposer(next);
+            }
+        };
+        document.addEventListener("paste", urlPasteListener, true);
+    }
+
+    // 10. ClearURLs
+    core.registerPlugin({
+        id: "ClearURLs",
+        name: "Xóa mã theo dõi khỏi liên kết",
+        description: "Loại bỏ ?si=, utm_*, fbclid khi dán hoặc mở link.",
+        category: "privacy",
+        defaultEnabled: true,
+        onMount: ensureUrlPasteHook
+    });
+
+    // 11. FixMediaLinks
+    core.registerPlugin({
+        id: "FixMediaLinks",
+        name: "Sửa liên kết xem trước video/ảnh",
+        description: "Đổi x.com -> fxtwitter, tiktok -> vxtiktok, instagram -> ddinstagram.",
+        category: "messaging",
+        defaultEnabled: false,
+        onMount: ensureUrlPasteHook
+    });
+
+    // 12. EnhancedMediaViewer (Pinch-to-zoom 2 fingers + 1-tap Download)
+    var mediaViewerClick = null;
+    core.registerPlugin({
+        id: "EnhancedMediaViewer",
+        name: "Phóng to và tải ảnh 1 chạm",
+        description: "Zoom 2 ngón ngay trong khung chat và lưu ảnh về bộ nhớ.",
+        category: "messaging",
+        defaultEnabled: true,
+        styles:
+            ".cb-mv-backdrop{position:fixed;inset:0;z-index:2000;background:#0A0A0A;display:flex;flex-direction:column;}" +
+            ".cb-mv-top{display:flex;justify-content:space-between;padding:8px 12px;background:#141414;border-bottom:1px solid #262626;gap:8px;}" +
+            ".cb-mv-top button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:6px 12px;font-weight:700;font-size:12px;}" +
+            ".cb-mv-stage{flex:1;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none;}" +
+            ".cb-mv-stage img{max-width:100%;max-height:100%;transform-origin:center center;}",
+        onMount: function () {
+            mediaViewerClick = function (ev) {
+                var img = ev.target;
+                if (!img || img.tagName !== "IMG") return;
+                if (!img.closest('[class*="messagesWrapper_"]')) return;
+                if (img.src.indexOf("/avatars/") >= 0 || img.src.indexOf("/emojis/") >= 0) return;
+                var fullUrl = img.currentSrc || img.src || "";
+                if (fullUrl.indexOf("https://") !== 0) return;
+                var wrap = document.createElement("div");
+                wrap.className = "cb-mv-backdrop";
+                var top = document.createElement("div");
+                top.className = "cb-mv-top";
+                var btnSave = document.createElement("button");
+                btnSave.type = "button";
+                btnSave.textContent = "Tải về";
+                btnSave.addEventListener("click", function () {
+                    post({ type: "save_media", url: fullUrl, fileName: "cordbubble_" + Date.now() + ".png" });
+                });
+                var btnClose = document.createElement("button");
+                btnClose.type = "button";
+                btnClose.style.background = "#262626";
+                btnClose.style.color = "#FAFAFA";
+                btnClose.textContent = "Đóng";
+                btnClose.addEventListener("click", function () {
+                    if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+                });
+                top.appendChild(btnSave);
+                top.appendChild(btnClose);
+                var stage = document.createElement("div");
+                stage.className = "cb-mv-stage";
+                var viewImg = document.createElement("img");
+                viewImg.src = fullUrl;
+                var scale = 1, tx = 0, ty = 0, lastDist = 0, dragX = 0, dragY = 0;
+                function applyT() { viewImg.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + scale + ")"; }
+                stage.addEventListener("touchstart", function (e) {
+                    if (e.touches.length === 2) {
+                        lastDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+                    } else if (e.touches.length === 1) {
+                        dragX = e.touches[0].clientX - tx;
+                        dragY = e.touches[0].clientY - ty;
+                    }
+                }, { passive: true });
+                stage.addEventListener("touchmove", function (e) {
+                    if (e.touches.length === 2 && lastDist > 0) {
+                        var dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+                        scale = Math.max(1, Math.min(4, scale * (dist / lastDist)));
+                        lastDist = dist;
+                        applyT();
+                    } else if (e.touches.length === 1 && scale > 1.05) {
+                        tx = e.touches[0].clientX - dragX;
+                        ty = e.touches[0].clientY - dragY;
+                        applyT();
+                    }
+                }, { passive: true });
+                stage.appendChild(viewImg);
+                wrap.appendChild(top);
+                wrap.appendChild(stage);
+                document.body.appendChild(wrap);
+            };
+            document.addEventListener("dblclick", mediaViewerClick, true);
+        },
+        onUnmount: function () {
+            if (mediaViewerClick) document.removeEventListener("dblclick", mediaViewerClick, true);
+            mediaViewerClick = null;
+            var mv = document.querySelectorAll(".cb-mv-backdrop");
+            for (var i = 0; i < mv.length; i++) if (mv[i].parentNode) mv[i].parentNode.removeChild(mv[i]);
+        }
+    });
+
+    // 13. VoiceMessagePlus
+    var voiceSpeeds = [1, 1.25, 1.5, 2];
+    core.registerPlugin({
+        id: "VoiceMessagePlus",
+        name: "Tăng tốc và tải tin nhắn thoại",
+        description: "Chỉnh tốc độ 1x / 1.25x / 1.5x / 2x và lưu tệp .ogg.",
+        category: "messaging",
+        defaultEnabled: true,
+        styles:
+            ".cb-voice-bar{display:inline-flex;gap:4px;margin-top:4px;}" +
+            ".cb-voice-btn{background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:3px 7px;cursor:pointer;}",
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var audios = document.querySelectorAll('[class*="messagesWrapper_"] audio');
+                for (var i = 0; i < audios.length; i++) {
+                    var aud = audios[i];
+                    if (aud.dataset.cbVoicePlus === "1" || !aud.parentNode) continue;
+                    aud.dataset.cbVoicePlus = "1";
+                    var bar = document.createElement("div");
+                    bar.className = "cb-voice-bar";
+                    var sIdx = 0;
+                    var btnSpd = document.createElement("button");
+                    btnSpd.type = "button";
+                    btnSpd.className = "cb-voice-btn";
+                    btnSpd.textContent = "1x";
+                    var btnSave = document.createElement("button");
+                    btnSave.type = "button";
+                    btnSave.className = "cb-voice-btn";
+                    btnSave.textContent = "Lưu .ogg";
+                    (function (a, bs, bl) {
+                        bs.addEventListener("click", function (ev) {
+                            ev.stopPropagation();
+                            sIdx = (sIdx + 1) % voiceSpeeds.length;
+                            a.playbackRate = voiceSpeeds[sIdx];
+                            bs.textContent = voiceSpeeds[sIdx] + "x";
+                        });
+                        bl.addEventListener("click", function (ev) {
+                            ev.stopPropagation();
+                            var src = a.currentSrc || a.src || (a.querySelector("source") && a.querySelector("source").src) || "";
+                            if (src) post({ type: "save_media", url: src, fileName: "voice_" + Date.now() + ".ogg" });
+                        });
+                    })(aud, btnSpd, btnSave);
+                    bar.appendChild(btnSpd);
+                    bar.appendChild(btnSave);
+                    aud.parentNode.appendChild(bar);
+                }
+            });
+        },
+        onUnmount: function () {
+            var bs = document.querySelectorAll(".cb-voice-bar");
+            for (var i = 0; i < bs.length; i++) if (bs[i].parentNode) bs[i].parentNode.removeChild(bs[i]);
+        }
+    });
+
+    // 14. InlineTranslate (CSP-safe via Native bridge)
+    var trCallbacks = Object.create(null);
+    var trSeq = 0;
+    window.__cbOnTranslateResult = function (reqId, ok, translatedText) {
+        var box = trCallbacks[reqId];
+        delete trCallbacks[reqId];
+        if (!box) return;
+        box.textContent = ok ? String(translatedText || "") : "Không dịch được tin này.";
+    };
+    core.registerPlugin({
+        id: "InlineTranslate",
+        name: "Dịch tin nhắn ngay bên dưới",
+        description: "Nút Dịch gọn hiện bản dịch tiếng Việt ngay dưới tin gốc.",
+        category: "messaging",
+        defaultEnabled: true,
+        styles:
+            ".cb-tr-btn{margin-left:6px;background:transparent;color:#A1A1AA;border:1px solid #262626;border-radius:3px;font-size:9.5px;font-weight:700;padding:1px 5px;cursor:pointer;}" +
+            ".cb-tr-box{margin-top:3px;padding:4px 8px;border-left:2px solid #FFFFFF;background:#141414;color:#FAFAFA;font-size:12px;}",
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var items = ctx.queryAll("messageItem");
+                for (var i = 0; i < items.length; i++) {
+                    var el = items[i];
+                    if (el.querySelector(".cb-tr-btn")) continue;
+                    var text = getMessageText(el);
+                    if (!text || text.length < 3) continue;
+                    var header = el.querySelector('[class*="header_"], [class*="contents_"]');
+                    if (!header) continue;
+                    var btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "cb-tr-btn";
+                    btn.textContent = "Dịch";
+                    (function (msgEl, b, t) {
+                        b.addEventListener("click", function (ev) {
+                            ev.stopPropagation();
+                            var old = msgEl.querySelector(".cb-tr-box");
+                            if (old) { old.parentNode.removeChild(old); return; }
+                            var box = document.createElement("div");
+                            box.className = "cb-tr-box";
+                            box.textContent = "Đang dịch…";
+                            msgEl.appendChild(box);
+                            var reqId = "tr_" + (++trSeq);
+                            trCallbacks[reqId] = box;
+                            post({ type: "translate_text", reqId: reqId, text: t, targetLang: "vi" });
+                        });
+                    })(el, btn, text);
+                    header.appendChild(btn);
+                }
+            });
+        },
+        onUnmount: function () {
+            var a = document.querySelectorAll(".cb-tr-btn,.cb-tr-box");
+            for (var i = 0; i < a.length; i++) if (a[i].parentNode) a[i].parentNode.removeChild(a[i]);
+        }
+    });
+
+    // 15. SessionMessageLogger (RAM-only, default OFF)
+    var ramMsgCache = Object.create(null);
+    var logDisp = null, logUpdateFn = null, logDelFn = null;
+    core.registerPlugin({
+        id: "SessionMessageLogger",
+        name: "Giữ tin vừa xóa hoặc sửa trong RAM",
+        description: "Chỉ lưu trong RAM phiên hiện tại, mất khi tải lại hoặc tắt bóng.",
+        category: "privacy",
+        defaultEnabled: false,
+        styles:
+            ".cb-log-tag{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:3px;background:#262626;color:#E31B1B;font-size:9.5px;font-weight:700;}" +
+            ".cb-log-old{opacity:0.62;font-style:italic;border-left:2px solid #E31B1B;padding-left:6px;margin-top:2px;font-size:11.5px;}",
+        onMount: function (ctx) {
+            var disp = ctx.findStore("FluxDispatcher");
+            if (disp && disp.subscribe) {
+                logUpdateFn = function (ev) {
+                    var m = ev && ev.message;
+                    if (!m || !m.id || !m.content) return;
+                    var prev = ramMsgCache[m.id];
+                    if (prev && prev !== m.content) {
+                        var el = document.getElementById("chat-messages-" + m.channel_id + "-" + m.id);
+                        if (el && !el.querySelector(".cb-log-old")) {
+                            var old = document.createElement("div");
+                            old.className = "cb-log-old";
+                            old.textContent = "Đã sửa (bản cũ): " + prev;
+                            el.appendChild(old);
+                        }
+                    }
+                    ramMsgCache[m.id] = m.content;
+                };
+                logDelFn = function (ev) {
+                    var id = ev && ev.id;
+                    if (!id) return;
+                    var chId = ev.channelId || "";
+                    var el = document.getElementById("chat-messages-" + chId + "-" + id);
+                    if (el && !el.querySelector(".cb-log-tag")) {
+                        el.style.opacity = "0.58";
+                        var tag = document.createElement("span");
+                        tag.className = "cb-log-tag";
+                        tag.textContent = "Đã xóa";
+                        el.appendChild(tag);
+                    }
+                };
+                disp.subscribe("MESSAGE_UPDATE", logUpdateFn);
+                disp.subscribe("MESSAGE_DELETE", logDelFn);
+                logDisp = disp;
+            }
+            ctx.addDomPass(function () {
+                var items = ctx.queryAll("messageItem");
+                for (var i = 0; i < items.length; i++) {
+                    var meta = getMessageMeta(items[i]);
+                    if (meta.messageId && !ramMsgCache[meta.messageId]) {
+                        var txt = getMessageText(items[i]);
+                        if (txt) ramMsgCache[meta.messageId] = txt;
+                    }
+                }
+            });
+        },
+        onUnmount: function () {
+            if (logDisp) {
+                try {
+                    if (logUpdateFn) logDisp.unsubscribe("MESSAGE_UPDATE", logUpdateFn);
+                    if (logDelFn) logDisp.unsubscribe("MESSAGE_DELETE", logDelFn);
+                } catch (_e) {}
+            }
+            ramMsgCache = Object.create(null);
+            logDisp = null; logUpdateFn = null; logDelFn = null;
+        }
+    });
+
+    // 16. PrivacyBlurMode (hold to peek)
+    var peekDown = null, peekUp = null;
+    core.registerPlugin({
+        id: "PrivacyBlurMode",
+        name: "Làm mờ nhanh chống nhìn trộm",
+        description: "Làm mờ ảnh, tên và nội dung. Chạm giữ để xem tạm.",
+        category: "privacy",
+        defaultEnabled: false,
+        styles:
+            'html[data-cb-privacy-blur="1"] [class*="messagesWrapper_"] [class*="messageContent_"],' +
+            'html[data-cb-privacy-blur="1"] [class*="messagesWrapper_"] [class*="username_"],' +
+            'html[data-cb-privacy-blur="1"] [class*="messagesWrapper_"] img[class*="avatar_"]{filter:blur(7px) !important;transition:filter 120ms ease;}' +
+            'html[data-cb-privacy-blur="1"] .cb-peek-clear,html[data-cb-privacy-blur="1"] .cb-peek-clear *{filter:none !important;}',
+        onMount: function () {
+            var active = getSettings().privacyBlurActive !== false;
+            if (document.documentElement) document.documentElement.setAttribute("data-cb-privacy-blur", active ? "1" : "0");
+            peekDown = function (ev) {
+                var m = ev.target && ev.target.closest ? ev.target.closest('[id^="chat-messages-"]') : null;
+                if (m) m.classList.add("cb-peek-clear");
+            };
+            peekUp = function () {
+                var ps = document.querySelectorAll(".cb-peek-clear");
+                for (var i = 0; i < ps.length; i++) ps[i].classList.remove("cb-peek-clear");
+            };
+            document.addEventListener("pointerdown", peekDown, true);
+            document.addEventListener("pointerup", peekUp, true);
+            document.addEventListener("pointercancel", peekUp, true);
+        },
+        onConfigChange: function () {
+            var active = !!getSettings().privacyBlurActive;
+            if (document.documentElement) document.documentElement.setAttribute("data-cb-privacy-blur", active ? "1" : "0");
+        },
+        onUnmount: function () {
+            if (document.documentElement) document.documentElement.removeAttribute("data-cb-privacy-blur");
+            if (peekDown) document.removeEventListener("pointerdown", peekDown, true);
+            if (peekUp) {
+                document.removeEventListener("pointerup", peekUp, true);
+                document.removeEventListener("pointercancel", peekUp, true);
+            }
+        }
+    });
+
+    // 17. KeywordHighlighter
+    var seenKeywordIds = Object.create(null);
+    core.registerPlugin({
+        id: "KeywordHighlighter",
+        name: "Tô sáng và báo từ khóa riêng",
+        description: "Tô sáng tin chứa từ khóa tự chọn và báo nổi trên bóng.",
+        category: "privacy",
+        defaultEnabled: true,
+        styles: ".cb-kw-hit{border-left:3px solid #E31B1B !important;background:rgba(227,27,27,0.12) !important;padding-left:6px !important;}",
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var kws = parseCsv(getSettings().keywords);
+                if (!kws.length) return;
+                var items = ctx.queryAll("messageItem");
+                for (var i = 0; i < items.length; i++) {
+                    var el = items[i];
+                    var txt = getMessageText(el).toLowerCase();
+                    if (!txt) continue;
+                    var hit = kws.some(function (k) { return txt.indexOf(k) >= 0; });
+                    if (hit) {
+                        el.classList.add("cb-kw-hit");
+                        var meta = getMessageMeta(el);
+                        if (meta.messageId && !seenKeywordIds[meta.messageId]) {
+                            seenKeywordIds[meta.messageId] = true;
+                            post({ type: "flux_message", channelId: meta.channelId, path: location.pathname, title: meta.author || "Từ khóa", body: getMessageText(el).slice(0, 140), unread: 1, mentioned: true });
+                        }
+                    }
+                }
+            });
+        },
+        onUnmount: function () {
+            var hs = document.querySelectorAll(".cb-kw-hit");
+            for (var i = 0; i < hs.length; i++) hs[i].classList.remove("cb-kw-hit");
+        }
+    });
+
+    // 18. HideBlockedMessages (plus local Soft-Ignore)
+    core.registerPlugin({
+        id: "HideBlockedMessages",
+        name: "Ẩn gọn tin nhắn đã chặn",
+        description: "Ẩn dòng X tin nhắn bị chặn và hỗ trợ danh sách ẩn cục bộ.",
+        category: "privacy",
+        defaultEnabled: true,
+        styles: '[class*="blockedSystemMessage_"],[class*="groupStart_"]:has([class*="blockedSystemMessage_"]){display:none !important;}',
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var ignore = parseCsv(getSettings().softIgnoreList);
+                if (!ignore.length) return;
+                var items = ctx.queryAll("messageItem");
+                for (var i = 0; i < items.length; i++) {
+                    var meta = getMessageMeta(items[i]);
+                    var nameLow = (meta.author || "").toLowerCase();
+                    var hide = ignore.some(function (x) { return x === meta.userId || (nameLow && nameLow.indexOf(x) >= 0); });
+                    if (hide) items[i].style.display = "none";
+                }
+            });
+        }
+    });
+
+    // 19. ReadOnlyLock
+    core.registerPlugin({
+        id: "ReadOnlyLock",
+        name: "Khóa tạm ô nhập khi chơi game",
+        description: "Khóa ô gõ chữ, nút gửi ảnh và nút gọi tránh bấm nhầm.",
+        category: "privacy",
+        defaultEnabled: false,
+        styles:
+            'html[data-cb-readonly-lock="1"] form[class*="form_"],' +
+            'html[data-cb-readonly-lock="1"] [aria-label*="Call" i],' +
+            'html[data-cb-readonly-lock="1"] [aria-label*="Gọi" i],' +
+            'html[data-cb-readonly-lock="1"] [class*="attachButton_"]{pointer-events:none !important;opacity:0.35 !important;}',
+        onMount: function () {
+            var active = getSettings().readOnlyLockActive !== false;
+            if (document.documentElement) document.documentElement.setAttribute("data-cb-readonly-lock", active ? "1" : "0");
+        },
+        onConfigChange: function () {
+            var active = !!getSettings().readOnlyLockActive;
+            if (document.documentElement) document.documentElement.setAttribute("data-cb-readonly-lock", active ? "1" : "0");
+        },
+        onUnmount: function () {
+            if (document.documentElement) document.documentElement.removeAttribute("data-cb-readonly-lock");
+        }
+    });
+
+    // 20. LocalNicknames
+    core.registerPlugin({
+        id: "LocalNicknames",
+        name: "Biệt danh hiển thị trên máy",
+        description: "Đặt biệt danh gợi nhớ cục bộ cho bạn bè.",
+        category: "ui",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var nicks = parseJsonMap(getSettings().localNicknames);
+                var keys = Object.keys(nicks);
+                if (!keys.length) return;
+                var items = ctx.queryAll("messageItem");
+                for (var i = 0; i < items.length; i++) {
+                    var authorEl = items[i].querySelector('[class*="username_"]');
+                    if (!authorEl) continue;
+                    var meta = getMessageMeta(items[i]);
+                    var orig = authorEl.dataset.cbOrigName || (authorEl.textContent || "").trim();
+                    var mapped = nicks[meta.userId] || nicks[orig];
+                    if (mapped && authorEl.textContent !== mapped) {
+                        authorEl.dataset.cbOrigName = orig;
+                        authorEl.textContent = String(mapped);
+                        authorEl.title = orig;
+                    }
+                }
+            });
+        }
+    });
+
+    // 21. CustomTimestamps
+    core.registerPlugin({
+        id: "CustomTimestamps",
+        name: "Định dạng giờ 24h hoặc tương đối",
+        description: "Đổi thời gian tin nhắn sang 24h hoặc dạng tương đối.",
+        category: "ui",
+        defaultEnabled: false,
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var mode = String(getSettings().timestampMode || "24h");
+                var times = document.querySelectorAll('[class*="messagesWrapper_"] time[datetime]');
+                var now = Date.now();
+                for (var i = 0; i < times.length; i++) {
+                    var tEl = times[i];
+                    var dt = new Date(tEl.getAttribute("datetime") || "");
+                    if (isNaN(dt.getTime())) continue;
+                    var out;
+                    if (mode === "relative") {
+                        var mins = Math.max(0, Math.floor((now - dt.getTime()) / 60000));
+                        out = mins < 1 ? "vừa xong" : (mins < 60 ? (mins + "p trước") : (mins < 1440 ? (Math.floor(mins / 60) + "g trước") : (Math.floor(mins / 1440) + "n trước")));
+                    } else {
+                        var hh = String(dt.getHours()).padStart(2, "0");
+                        var mm = String(dt.getMinutes()).padStart(2, "0");
+                        var dd = String(dt.getDate()).padStart(2, "0");
+                        var mo = String(dt.getMonth() + 1).padStart(2, "0");
+                        out = hh + ":" + mm + " " + dd + "/" + mo;
+                    }
+                    if (tEl.textContent !== out) tEl.textContent = out;
+                }
+            });
+        }
+    });
+
+    // 22. MiniProfileExtras (Snowflake creation date)
+    function snowflakeToDateStr(idStr) {
+        if (!/^\d{15,21}$/.test(String(idStr || ""))) return "";
+        try {
+            var ms = (typeof BigInt === "function")
+                ? Number((BigInt(idStr) >> BigInt(22)) + BigInt(1420070400000))
+                : (Math.floor(Number(idStr) / 4194304) + 1420070400000);
+            var d = new Date(ms);
+            if (isNaN(d.getTime())) return "";
+            return String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + d.getFullYear();
+        } catch (_e) { return ""; }
+    }
+    core.registerPlugin({
+        id: "MiniProfileExtras",
+        name: "Hiện ngày tạo tài khoản",
+        description: "Giải mã ngày lập tài khoản từ Snowflake ID.",
+        category: "ui",
+        defaultEnabled: true,
+        styles: ".cb-created-tag{margin-left:5px;color:#8E8E93;font-size:9.5px;font-weight:500;}",
+        onMount: function (ctx) {
+            ctx.addDomPass(function () {
+                var headers = ctx.queryAll("messageHeader");
+                for (var i = 0; i < headers.length; i++) {
+                    var h = headers[i];
+                    if (h.querySelector(".cb-created-tag")) continue;
+                    var item = h.closest('[id^="chat-messages-"]');
+                    var meta = getMessageMeta(item);
+                    var dateStr = snowflakeToDateStr(meta.userId);
+                    if (!dateStr) continue;
+                    var tag = document.createElement("span");
+                    tag.className = "cb-created-tag";
+                    tag.textContent = dateStr;
+                    h.appendChild(tag);
+                }
+            });
+        },
+        onUnmount: function () {
+            var ts = document.querySelectorAll(".cb-created-tag");
+            for (var i = 0; i < ts.length; i++) if (ts[i].parentNode) ts[i].parentNode.removeChild(ts[i]);
+        }
+    });
+
+    // 23. CustomChatWallpaper
+    function applyWallpaperStyle() {
+        var s = getSettings();
+        var dataUri = s.wallpaperDataUri || "";
+        var dim = Math.max(0, Math.min(90, Number(s.wallpaperDimPercent || 55))) / 100;
+        var blur = Math.max(0, Math.min(16, Number(s.wallpaperBlurPx || 2)));
+        var existing = document.getElementById("cb-wallpaper-style");
+        if (!dataUri || getCfg().safeMode || !(getCfg().enabledPlugins || {}).CustomChatWallpaper) {
+            if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+            return;
+        }
+        var css =
+            '[class*="messagesWrapper_"]::before{content:"";position:fixed;inset:0;z-index:0;background-image:url("' + dataUri + '");background-size:cover;background-position:center;filter:blur(' + blur + 'px);opacity:' + (1 - dim).toFixed(2) + ';pointer-events:none;}' +
+            '[class*="messagesWrapper_"] [class*="scroller_"]{position:relative;z-index:1;background:transparent !important;}';
+        if (!existing) {
+            existing = document.createElement("style");
+            existing.id = "cb-wallpaper-style";
+            (document.head || document.documentElement).appendChild(existing);
+        }
+        existing.textContent = css;
+    }
+    core.registerPlugin({
+        id: "CustomChatWallpaper",
+        name: "Ảnh nền tùy chỉnh cho khung chat",
+        description: "Chọn ảnh nền kèm độ tối và độ mờ nhẹ.",
+        category: "ui",
+        defaultEnabled: false,
+        onMount: applyWallpaperStyle,
+        onConfigChange: applyWallpaperStyle,
+        onUnmount: function () {
+            var el = document.getElementById("cb-wallpaper-style");
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+    });
+
+    // 24. DynamicSystemTheme
+    function applyDynamicAccent() {
+        var hex = getSettings().dynamicAccentHex || "";
+        var el = document.getElementById("cb-dyn-theme-style");
+        if (!hex || getCfg().safeMode || !(getCfg().enabledPlugins || {}).DynamicSystemTheme) {
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+            return;
+        }
+        if (!el) {
+            el = document.createElement("style");
+            el.id = "cb-dyn-theme-style";
+            (document.head || document.documentElement).appendChild(el);
+        }
+        el.textContent = ":root{--cb-accent:" + hex + " !important;}[class*=\"channelTextArea_\"]:focus-within{outline:1.5px solid " + hex + " !important;}";
+    }
+    core.registerPlugin({
+        id: "DynamicSystemTheme",
+        name: "Đồng bộ màu hệ thống Android 12+",
+        description: "Đồng bộ màu nhấn từ hình nền Material You.",
+        category: "ui",
+        defaultEnabled: false,
+        onMount: applyDynamicAccent,
+        onConfigChange: applyDynamicAccent,
+        onUnmount: function () {
+            var el = document.getElementById("cb-dyn-theme-style");
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+    });
+
+    // 25. TypographyControl
+    function applyTypography() {
+        var s = getSettings();
+        var famKey = String(s.fontFamily || "system");
+        var stack = famKey === "serif" ? "Georgia,serif" : (famKey === "mono" ? "ui-monospace,monospace" : (famKey === "sans" ? "Inter,Roboto,sans-serif" : "inherit"));
+        var rad = Math.max(0, Math.min(20, Number(s.messageRadiusPx || 8)));
+        var el = document.getElementById("cb-typo-style");
+        if (getCfg().safeMode || !(getCfg().enabledPlugins || {}).TypographyControl) {
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+            return;
+        }
+        if (!el) {
+            el = document.createElement("style");
+            el.id = "cb-typo-style";
+            (document.head || document.documentElement).appendChild(el);
+        }
+        el.textContent =
+            '[class*="messageContent_"],[class*="markup_"]{font-family:' + stack + ' !important;}' +
+            '[class*="channelTextArea_"],[class*="scrollableContainer_"],[class*="embedFull_"],[class*="imageWrapper_"]{border-radius:' + rad + 'px !important;}';
+    }
+    core.registerPlugin({
+        id: "TypographyControl",
+        name: "Kiểu chữ và bo góc khung tin",
+        description: "Tùy chỉnh font chữ và độ bo góc.",
+        category: "ui",
+        defaultEnabled: true,
+        onMount: applyTypography,
+        onConfigChange: applyTypography,
+        onUnmount: function () {
+            var el = document.getElementById("cb-typo-style");
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+    });
+
+    // 26. NativeQuickSwitcher (exposes Flux cached channels list)
+    core.registerPlugin({
+        id: "NativeQuickSwitcher",
+        name: "Tìm nhanh kênh trên lớp gốc",
+        description: "Liệt kê nhanh kênh ghim, kênh gần đây và DM.",
+        category: "utility",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            window.__cbListCachedChannels = function () {
+                var out = [];
+                try {
+                    var cs = ctx.findStore("ChannelStore");
+                    var ps = ctx.findStore("PrivateChannelSortStore");
+                    if (cs && ps && ps.getPrivateChannelIds) {
+                        var ids = ps.getPrivateChannelIds() || [];
+                        for (var i = 0; i < Math.min(ids.length, 30); i++) {
+                            var ch = cs.getChannel(ids[i]);
+                            if (!ch) continue;
+                            var name = ch.name || (ch.rawRecipients && ch.rawRecipients.map(function (u) { return u.global_name || u.username; }).join(", ")) || "DM";
+                            out.push({ path: "/channels/@me/" + String(ch.id), title: name });
+                        }
+                    }
+                } catch (_e) {}
+                return JSON.stringify(out);
+            };
+        },
+        onUnmount: function () { try { delete window.__cbListCachedChannels; } catch (_e) {} }
+    });
+
+    // 27. ClipboardImageBridge
+    core.registerPlugin({
+        id: "ClipboardImageBridge",
+        name: "Gợi ý dán ảnh vừa chụp",
+        description: "Dán nhanh ảnh từ bộ nhớ tạm khi bấm nút gợi ý.",
+        category: "utility",
+        defaultEnabled: true,
+        onMount: function () {
+            window.__cbPasteBase64Image = function (b64, mime, fileName) {
+                try {
+                    var bin = atob(String(b64 || ""));
+                    var arr = new Uint8Array(bin.length);
+                    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+                    var file = new File([arr], fileName || ("clipboard_" + Date.now() + ".jpg"), { type: mime || "image/jpeg" });
+                    var dt = new DataTransfer();
+                    dt.items.add(file);
+                    var box = getComposer();
+                    if (!box) return false;
+                    box.focus();
+                    box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+                    return true;
+                } catch (_e) { return false; }
+            };
+        },
+        onUnmount: function () { try { delete window.__cbPasteBase64Image; } catch (_e) {} }
+    });
+
+    // 28. ChatExporter (DOM-only, zero REST/token)
+    core.registerPlugin({
+        id: "ChatExporter",
+        name: "Xuất lịch sử kênh ra tệp",
+        description: "Lưu các tin đang mở ra .txt hoặc .md.",
+        category: "utility",
+        defaultEnabled: true,
+        onMount: function (ctx) {
+            window.__cbExportChannelMessages = function (fmt) {
+                var items = ctx.queryAll("messageItem");
+                var lines = [];
+                var isMd = String(fmt || "txt").toLowerCase() === "md";
+                var title = (document.title || "discord-chat").replace(/^(Discord\s*\|\s*)+/i, "").trim() || "discord-chat";
+                if (isMd) lines.push("# " + title + "\n");
+                for (var i = 0; i < items.length; i++) {
+                    var el = items[i];
+                    var author = (el.querySelector('[class*="username_"]') || {}).textContent || "";
+                    var t = (el.querySelector("time") || {}).getAttribute ? (el.querySelector("time").getAttribute("datetime") || "") : "";
+                    var txt = getMessageText(el);
+                    if (!txt) continue;
+                    if (isMd) lines.push("**" + (author || "...") + "**" + (t ? " (" + t + ")" : "") + ": " + txt);
+                    else lines.push("[" + (t || "--") + "] " + (author || "...") + ": " + txt);
+                }
+                return JSON.stringify({ title: title, format: isMd ? "md" : "txt", content: lines.join("\n") });
+            };
+        },
+        onUnmount: function () { try { delete window.__cbExportChannelMessages; } catch (_e) {} }
+    });
+
+    // 29. ConfigBackupRestore (managed natively via SAF in PluginManagerActivity)
+    core.registerPlugin({
+        id: "ConfigBackupRestore",
+        name: "Sao lưu và khôi phục cài đặt",
+        description: "Xuất/nhập toàn bộ cấu hình và tiện ích ra 1 tệp JSON.",
+        category: "utility",
+        defaultEnabled: true,
+        onMount: function () {}
+    });
+})();
