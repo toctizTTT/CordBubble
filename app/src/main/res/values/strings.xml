@@ -122,6 +122,21 @@
     <string name="label_hide_preview_landscape">Tự tắt thẻ xem trước khi xoay ngang chơi game</string>
     <string name="label_show_mini_badge">Hiện huy hiệu nhỏ góc dưới bong bóng</string>
 
+    <!-- v2.4 Keep-Alive & Landscape Roblox-style UI -->
+    <string name="label_auto_hibernate_critical">Tự ngủ đông khi máy cực kỳ thiếu RAM (Critical)</string>
+    <string name="desc_auto_hibernate_critical">Mặc định Tắt để không bao giờ bị tải lại Discord từ đầu.</string>
+    <string name="land_tab_chat">Chat</string>
+    <string name="land_tab_setting">Setting</string>
+    <string name="land_hide_header">Ẩn Header Discord</string>
+    <string name="land_safe_mode">Chế độ An toàn</string>
+    <string name="land_theme_default">Mặc định</string>
+    <string name="land_theme_amoled">AMOLED</string>
+    <string name="land_theme_midnight">Đêm xanh</string>
+    <string name="land_swap_side">Đổi bên cột phụ</string>
+    <string name="land_open_customize">Tùy biến đầy đủ</string>
+    <string name="land_pure_chat_toggle">Thu / mở cột phụ</string>
+    <string name="cd_reload_login">Tải lại trang đăng nhập</string>
+
     <!-- Overlay -->
     <string name="overlay_title_discord">Discord</string>
     <string name="overlay_dismiss_hint">Thả vào đây để đóng</string>

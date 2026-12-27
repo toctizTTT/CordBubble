@@ -6,13 +6,19 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import com.cordbubble.app.CordBubbleApp
 import com.cordbubble.app.R
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -20,6 +26,7 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
     private val delivered = AtomicBoolean(false)
     private val watchdogHandler = Handler(Looper.getMainLooper())
+    private val copyExecutor = Executors.newSingleThreadExecutor()
     private var launchedPicker = false
     private var myRequestId: Long = 0L
 
@@ -32,13 +39,13 @@ class FilePickerProxyActivity : AppCompatActivity() {
     private val multipleMediaLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(10)
     ) { uris: List<Uri> ->
-        finishWithResult(if (uris.isEmpty()) null else uris.toTypedArray())
+        copyToStableFileProviderUrisAndFinish(uris)
     }
 
     private val openMultipleDocsLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
-        finishWithResult(if (uris.isEmpty()) null else uris.toTypedArray())
+        copyToStableFileProviderUrisAndFinish(uris)
     }
 
     private val legacyGetContentLauncher = registerForActivityResult(
@@ -58,7 +65,7 @@ class FilePickerProxyActivity : AppCompatActivity() {
         if (uris.isEmpty()) {
             data.data?.let { uris.add(it) }
         }
-        finishWithResult(if (uris.isEmpty()) null else uris.toTypedArray())
+        copyToStableFileProviderUrisAndFinish(uris)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,7 +114,6 @@ class FilePickerProxyActivity : AppCompatActivity() {
             }
 
             if (wantsMediaOrEmpty) {
-                // Smooth gallery/content fallback on older Android 9–10 OEMs without Photo Picker
                 launchLegacyGetContent(arrayOf("image/*", "video/*"))
                 return
             }
@@ -139,10 +145,103 @@ class FilePickerProxyActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * Copies selected files into cacheDir/uploads/ on a background thread and wraps them
+     * as FileProvider URIs so Android NEVER revokes read permission before Chromium finishes uploading.
+     */
+    private fun copyToStableFileProviderUrisAndFinish(pickedUris: List<Uri>) {
+        if (pickedUris.isEmpty()) {
+            finishWithResult(null)
+            return
+        }
+        val appContext = applicationContext
+        val authority = "${appContext.packageName}.fileprovider"
+
+        copyExecutor.execute {
+            val uploadDir = File(appContext.cacheDir, "uploads").apply {
+                if (!exists()) mkdirs()
+            }
+            cleanupOldUploads(uploadDir)
+
+            val stableUris = mutableListOf<Uri>()
+            pickedUris.forEachIndexed { idx, sourceUri ->
+                try {
+                    val safeName = resolveSafeFileName(appContext, sourceUri, idx)
+                    val destFile = File(uploadDir, "${System.currentTimeMillis()}_${idx}_$safeName")
+                    appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            input.copyTo(output, bufferSize = 32 * 1024)
+                        }
+                    }
+                    if (destFile.exists() && destFile.length() > 0L) {
+                        val fpUri = FileProvider.getUriForFile(appContext, authority, destFile)
+                        appContext.grantUriPermission(
+                            appContext.packageName,
+                            fpUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                        stableUris.add(fpUri)
+                    }
+                } catch (_: Exception) {
+                    // Skip unreadable file safely
+                }
+            }
+
+            watchdogHandler.post {
+                if (stableUris.isEmpty()) {
+                    Toast.makeText(appContext, R.string.msg_picker_failed, Toast.LENGTH_SHORT).show()
+                    finishWithResult(null)
+                } else {
+                    finishWithResult(stableUris.toTypedArray())
+                }
+            }
+        }
+    }
+
+    private fun cleanupOldUploads(dir: File) {
+        val cutoff = System.currentTimeMillis() - UPLOAD_TTL_MS
+        dir.listFiles()?.forEach { file ->
+            try {
+                if (file.isFile && file.lastModified() < cutoff) {
+                    file.delete()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun resolveSafeFileName(context: Context, uri: Uri, index: Int): String {
+        var displayName: String? = null
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val col = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (col >= 0) displayName = c.getString(col)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        val mime = try { context.contentResolver.getType(uri) } catch (_: Exception) { null }
+        val extFromMime = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        val cleaned = displayName.orEmpty()
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('_')
+            .take(80)
+
+        return when {
+            cleaned.isNotBlank() && cleaned.contains('.') -> cleaned
+            cleaned.isNotBlank() && !extFromMime.isNullOrBlank() -> "$cleaned.$extFromMime"
+            cleaned.isNotBlank() -> cleaned
+            !extFromMime.isNullOrBlank() -> "upload_$index.$extFromMime"
+            else -> "upload_$index.bin"
+        }
+    }
+
     private fun finishWithResult(uris: Array<Uri>?) {
         watchdogHandler.removeCallbacks(watchdogRunnable)
         val isCurrentRequest = (myRequestId == activeRequestId)
-        // Step 1: deliver callback exactly once BEFORE closing activity / restoring overlay
+        // Step 1: deliver callback exactly once on Main Thread
         if (delivered.compareAndSet(false, true) && isCurrentRequest) {
             val cb = pendingCallback
             pendingCallback = null
@@ -152,7 +251,7 @@ class FilePickerProxyActivity : AppCompatActivity() {
                 // Ignore if WebView was destroyed while picker was open
             }
         }
-        // Step 2: immediately tell BubbleOverlayService to bring chat panel back up
+        // Step 2: reopen floating chat panel BEFORE finishing so upload runs in foreground WebView
         if (isCurrentRequest && notifyOverlayOnClose) {
             CordBubbleApp.instance.notifyFilePickerClosed()
         }
@@ -165,6 +264,7 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         watchdogHandler.removeCallbacks(watchdogRunnable)
+        copyExecutor.shutdown()
         if (!isChangingConfigurations) {
             val isCurrentRequest = (myRequestId == activeRequestId)
             if (delivered.compareAndSet(false, true) && isCurrentRequest) {
@@ -187,6 +287,7 @@ class FilePickerProxyActivity : AppCompatActivity() {
         private const val EXTRA_ALLOW_MULTIPLE = "extra_allow_multiple"
         private const val EXTRA_REQUEST_ID = "extra_request_id"
         private const val WATCHDOG_TIMEOUT_MS = 180_000L
+        private const val UPLOAD_TTL_MS = 60L * 60L * 1000L
 
         private val requestSeq = AtomicLong(0L)
 

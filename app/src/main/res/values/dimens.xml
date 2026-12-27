@@ -8,5 +8,7 @@
     <dimen name="section_gap">14dp</dimen>
     <dimen name="item_gap">10dp</dimen>
     <dimen name="dismiss_target_size">64dp</dimen>
-    <dimen name="overlay_header_height">46dp</dimen>
+    <dimen name="overlay_header_height">38dp</dimen>
+    <dimen name="overlay_tab_bar_height">34dp</dimen>
+    <dimen name="landscape_sidebar_width">144dp</dimen>
 </resources>

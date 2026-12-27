@@ -1,5 +1,6 @@
 package com.cordbubble.app.config
 
+import android.graphics.Color
 import org.json.JSONObject
 
 enum class DiscordInnerTheme(val key: String) {
@@ -7,6 +8,27 @@ enum class DiscordInnerTheme(val key: String) {
     AMOLED_BLACK("amoled"),
     SOFT_DARK("soft_dark"),
     MIDNIGHT("midnight");
+
+    fun opaqueBgInt(): Int = when (this) {
+        DEFAULT -> Color.parseColor("#FF313338")
+        AMOLED_BLACK -> Color.parseColor("#FF000000")
+        SOFT_DARK -> Color.parseColor("#FF18191C")
+        MIDNIGHT -> Color.parseColor("#FF0F172A")
+    }
+
+    fun opaqueBgHex(): String = when (this) {
+        DEFAULT -> "#313338"
+        AMOLED_BLACK -> "#000000"
+        SOFT_DARK -> "#18191C"
+        MIDNIGHT -> "#0F172A"
+    }
+
+    fun opaqueInputHex(): String = when (this) {
+        DEFAULT -> "#383A40"
+        AMOLED_BLACK -> "#111214"
+        SOFT_DARK -> "#23252A"
+        MIDNIGHT -> "#1E293B"
+    }
 
     companion object {
         fun fromKey(key: String?): DiscordInnerTheme =
@@ -47,6 +69,8 @@ data class DiscordUiConfig(
     val gamingLiteCss: Boolean = true,
     val syncInputAccent: Boolean = true
 ) {
+    fun opaqueBackgroundColor(): Int = innerTheme.opaqueBgInt()
+
     fun clamped(): DiscordUiConfig = copy(
         messageFontScalePercent = messageFontScalePercent.coerceIn(80, 130)
     )
@@ -65,58 +89,48 @@ data class DiscordUiConfig(
 
     fun buildDynamicCss(accentColorInt: Int): String {
         val accentHex = String.format("#%06X", 0xFFFFFF and accentColorInt)
-        val sb = StringBuilder(1024)
+        val bgHex = innerTheme.opaqueBgHex()
+        val inputHex = innerTheme.opaqueInputHex()
+        val sb = StringBuilder(2048)
 
-        // 1. Inner theme background palette
-        when (innerTheme) {
-            DiscordInnerTheme.DEFAULT -> Unit
-            DiscordInnerTheme.AMOLED_BLACK -> sb.append(
+        // 1. Opaque 100% background across root & chat layers (prevents see-through text)
+        sb.append(
+            """
+            html, body, #app-mount, [class*="app_"], [class*="bg_"],
+            [class*="chat_"], [class*="chatContent_"],
+            [class*="messagesWrapper_"], [class*="scroller_"], [class*="form_"] {
+                background-color: $bgHex !important;
+                overscroll-behavior: contain !important;
+            }
+            [class*="channelTextArea_"], [class*="scrollableContainer_"] {
+                background-color: $inputHex !important;
+            }
+            [class*="scrollerContent_"] {
+                padding-bottom: 28px !important;
+            }
+            """.trimIndent()
+        ).append('\n')
+
+        if (innerTheme == DiscordInnerTheme.AMOLED_BLACK) {
+            sb.append(
                 """
-                :root, body, [class*="app_"], [class*="bg_"], [class*="chat_"], [class*="chatContent_"],
-                [class*="messagesWrapper_"], [class*="scroller_"], [class*="form_"] {
-                    background-color: #000000 !important;
-                }
-                [class*="channelTextArea_"], [class*="scrollableContainer_"],
-                [class*="sidebar_"], [class*="guilds_"] {
-                    background-color: #111214 !important;
-                }
                 [class*="message_"]:hover {
                     background-color: rgba(255,255,255,0.04) !important;
                 }
                 """.trimIndent()
             ).append('\n')
-            DiscordInnerTheme.SOFT_DARK -> sb.append(
-                """
-                :root, body, [class*="app_"], [class*="chat_"], [class*="chatContent_"],
-                [class*="messagesWrapper_"] {
-                    background-color: #18191C !important;
-                }
-                [class*="channelTextArea_"], [class*="scrollableContainer_"] {
-                    background-color: #23252A !important;
-                }
-                """.trimIndent()
-            ).append('\n')
-            DiscordInnerTheme.MIDNIGHT -> sb.append(
-                """
-                :root, body, [class*="app_"], [class*="chat_"], [class*="chatContent_"],
-                [class*="messagesWrapper_"] {
-                    background-color: #0F172A !important;
-                }
-                [class*="channelTextArea_"], [class*="scrollableContainer_"],
-                [class*="sidebar_"] {
-                    background-color: #1E293B !important;
-                }
-                """.trimIndent()
-            ).append('\n')
         }
 
-        // 2. Focus chat only (hide guild rail, channel list, member list — never modals)
+        // 2. Focus chat only — strictly scoped outer columns so popups/autocomplete NEVER disappear
         if (focusChatOnly) {
             sb.append(
                 """
-                nav[class*="guilds_"], [class*="guilds_"],
-                div[class*="sidebar_"], aside[class*="sidebar_"],
-                div[class*="membersWrap_"], aside[class*="membersWrap_"] {
+                [class*="base_"] > [class*="content_"] > nav[class*="guilds_"],
+                [class*="app_"] > div > nav[class*="guilds_"],
+                [class*="base_"] > [class*="content_"] > [class*="sidebar_"],
+                [class*="base_"] > [class*="content_"] > div > [class*="sidebar_"],
+                [class*="chat_"] > [class*="content_"] > [class*="membersWrap_"],
+                [class*="chat_"] [class*="membersWrap_"] {
                     display: none !important;
                     width: 0 !important;
                     min-width: 0 !important;
@@ -131,15 +145,21 @@ data class DiscordUiConfig(
             ).append('\n')
         }
 
-        // 3. Hide Discord Web top header bar (avoids duplicate header with native bar)
+        // 3. Hide Discord Web top header ("Direct Messages" / channel title bar) on Mobile & Desktop
         if (hideDiscordHeader) {
             sb.append(
                 """
-                section[class*="title_"][aria-label],
-                [class*="chat_"] > section[class*="title_"] {
+                [class*="chat_"] > section[class*="title_"],
+                [class*="container_"] > section[class*="title_"][aria-label],
+                [class*="subtitleContainer_"] > section[class*="title_"],
+                header[class*="mobileHeader_"],
+                [class*="page_"] > [class*="titleBar_"],
+                [class*="headerBar_"][role="banner"],
+                [class*="chat_"] [role="banner"] {
                     display: none !important;
                     height: 0 !important;
                     min-height: 0 !important;
+                    overflow: hidden !important;
                 }
                 """.trimIndent()
             ).append('\n')
@@ -193,20 +213,21 @@ data class DiscordUiConfig(
         if (hideMessageAvatars) {
             sb.append(
                 """
-                img[class*="avatar_"], [class*="avatarDecoration_"] {
+                [class*="messagesWrapper_"] img[class*="avatar_"],
+                [class*="messagesWrapper_"] [class*="avatarDecoration_"] {
                     display: none !important;
                 }
-                [class*="cozy_"][class*="wrapper_"] {
+                [class*="messagesWrapper_"] [class*="cozy_"][class*="wrapper_"] {
                     padding-left: 12px !important;
                 }
-                [class*="contents_"] {
+                [class*="messagesWrapper_"] [class*="contents_"] {
                     margin-left: 0 !important;
                 }
                 """.trimIndent()
             ).append('\n')
         }
 
-        // 7. Compact media / embeds height (scoped to message scroller so lightbox zoom stays full-size!)
+        // 7. Compact media / embeds height (scoped to message scroller so lightbox zoom stays full-size)
         if (compactMediaEmbeds) {
             sb.append(
                 """
@@ -223,7 +244,7 @@ data class DiscordUiConfig(
             ).append('\n')
         }
 
-        // 8. Gaming Lite CSS (kills heavy GPU effects & enables content-visibility)
+        // 8. Smooth Gaming Lite CSS (NO content-visibility: auto — prevents WebView scroll jank!)
         if (gamingLiteCss) {
             sb.append(
                 """
@@ -236,12 +257,8 @@ data class DiscordUiConfig(
                     animation-duration: 0.001ms !important;
                     animation-iteration-count: 1 !important;
                 }
-                [class*="profileEffects_"], [class*="avatarDecoration_"], [class*="banner_"] video {
+                [class*="profileEffects_"], [class*="banner_"] video {
                     display: none !important;
-                }
-                [class*="messageListItem_"], li[id^="chat-messages-"] {
-                    content-visibility: auto !important;
-                    contain-intrinsic-size: auto 60px !important;
                 }
                 """.trimIndent()
             ).append('\n')
@@ -263,6 +280,45 @@ data class DiscordUiConfig(
                 """.trimIndent()
             ).append('\n')
         }
+
+        // 10. High-priority slash command / autocomplete popup protection (ALWAYS opaque & visible!)
+        sb.append(
+            """
+            [class*="chatContent_"],
+            [class*="form_"],
+            [class*="channelTextArea_"],
+            [class*="scrollableContainer_"] {
+                overflow: visible !important;
+            }
+            [class*="autocomplete_"],
+            [class*="autocompleteInner_"] {
+                display: block !important;
+                visibility: visible !important;
+                opacity: 1 !important;
+                max-height: 45vh !important;
+                overflow-y: auto !important;
+                overflow-x: hidden !important;
+                z-index: 1000 !important;
+                background-color: $inputHex !important;
+            }
+            [class*="autocomplete_"] [class*="rail_"],
+            [class*="autocomplete_"] [class*="wrapper_"],
+            [class*="autocomplete_"] nav,
+            [class*="autocomplete_"] [class*="scroller_"] {
+                display: flex !important;
+                visibility: visible !important;
+                opacity: 1 !important;
+                background-color: $inputHex !important;
+            }
+            [class*="popout_"],
+            [class*="layerContainer_"] [role="dialog"],
+            [class*="layerContainer_"] [role="listbox"] {
+                visibility: visible !important;
+                opacity: 1 !important;
+                z-index: 1000 !important;
+            }
+            """.trimIndent()
+        ).append('\n')
 
         return sb.toString()
     }

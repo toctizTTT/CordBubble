@@ -22,6 +22,7 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var loginCompleted = false
     private var loginPageFinishedAfterAuth = false
+    private var initialLoginUrlLoaded = false
 
     private val urlPollRunnable = object : Runnable {
         override fun run() {
@@ -48,6 +49,9 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
         )
 
         binding.btnBack.setOnClickListener { finish() }
+        binding.btnReloadLogin.setOnClickListener {
+            webEngine?.reload()
+        }
         binding.btnConfirmDone.setOnClickListener {
             completeLogin(webEngine?.webView?.url ?: "https://discord.com/channels/@me")
         }
@@ -62,7 +66,18 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
             )
         )
         engine.setPanelVisible(true)
-        engine.loadUrl("https://discord.com/login")
+        // Load login URL ONLY ONCE when savedInstanceState == null so switching to 2FA app never loses state!
+        if (savedInstanceState == null) {
+            initialLoginUrlLoaded = true
+            engine.loadUrl("https://discord.com/login")
+        } else {
+            val restored = engine.webView.restoreState(savedInstanceState)
+            initialLoginUrlLoaded = restored != null
+            if (!initialLoginUrlLoaded) {
+                initialLoginUrlLoaded = true
+                engine.loadUrl("https://discord.com/login")
+            }
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -147,6 +162,12 @@ class LoginActivity : AppCompatActivity(), DiscordWebEngine.EngineListener {
         WebViewSessionHelper.flushSessionNow()
         BubbleOverlayService.reloadWeb(this)
         finish()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("initial_login_loaded", initialLoginUrlLoaded)
+        webEngine?.webView?.saveState(outState)
     }
 
     override fun onPause() {

@@ -53,6 +53,17 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
+        <ImageButton
+            android:id="@+id/btnReloadLogin"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_reload_login"
+            android:padding="8dp"
+            android:src="@drawable/ic_refresh"
+            app:tint="@color/text_primary" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnConfirmDone"
             style="@style/Widget.Material3.Button.TonalButton"

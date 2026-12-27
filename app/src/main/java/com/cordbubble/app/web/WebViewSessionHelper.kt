@@ -44,7 +44,7 @@ object WebViewSessionHelper {
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
-            allowFileAccess = false
+            allowFileAccess = true
             allowContentAccess = true
             mediaPlaybackRequiresUserGesture = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW

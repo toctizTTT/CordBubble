@@ -76,7 +76,9 @@ class DiscordWebEngine(
         wv.overScrollMode = View.OVER_SCROLL_NEVER
         wv.isVerticalScrollBarEnabled = false
         wv.isHorizontalScrollBarEnabled = false
-        wv.setBackgroundColor(themedContext.getColor(R.color.overlay_panel_bg))
+        wv.setBackgroundColor(AppPrefs.discordUiConfig.opaqueBackgroundColor())
+        // Keep Chromium renderer alive at IMPORTANT priority even when overlay is hidden (prevents LMK reload!)
+        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
 
         WebViewSessionHelper.applyPersistentSettings(themedContext, wv)
 
@@ -204,6 +206,7 @@ class DiscordWebEngine(
                             mainHandler.removeCallbacks(sessionExpiredHintRunnable)
                             listener.onSessionExpiredHint(false)
                             AppPrefs.lastDiscordPath = path
+                            AppPrefs.lastChannelUrl = "https://discord.com$path"
                             WebViewSessionHelper.flushSessionNow()
                         } else if (path.startsWith("/login") || path.startsWith("/register")) {
                             // Never auto-reset isLoggedIn or kick user on transient SPA boot redirects!
@@ -254,7 +257,9 @@ class DiscordWebEngine(
             if (parent != null && index >= 0) {
                 parent.addView(webView, index)
             }
-            loadStartupChannelOrHome()
+            // Restore directly into the exact channel user was viewing before OS killed renderer
+            isHibernated = false
+            webView.loadUrl(AppPrefs.lastChannelUrl)
             listener.onRenderProcessRecovered()
         }
     }
@@ -361,6 +366,7 @@ class DiscordWebEngine(
     }
 
     fun applyDynamicUiCssNow() {
+        webView.setBackgroundColor(AppPrefs.discordUiConfig.opaqueBackgroundColor())
         val enabled = AppPrefs.effectiveDynamicUiEnabled()
         val css = if (enabled) {
             AppPrefs.discordUiConfig.buildDynamicCss(AppPrefs.styleConfig.borderColorStart)
@@ -379,10 +385,10 @@ class DiscordWebEngine(
         mainHandler.removeCallbacks(hibernateRunnable)
         if (visible) {
             webView.visibility = View.VISIBLE
-            webView.onResume()
             if (isHibernated) {
                 isHibernated = false
-                loadStartupChannelOrHome()
+                webView.onResume()
+                webView.loadUrl(AppPrefs.lastChannelUrl)
             } else {
                 applyHiddenStateToPage(false)
                 applyCompactCssNow()
@@ -390,6 +396,7 @@ class DiscordWebEngine(
             }
         } else {
             // Checkpoint session cookies cleanly on every ACTIVE -> STANDBY transition
+            // NEVER call webView.onPause(), pauseTimers(), or detach WebView in STANDBY!
             WebViewSessionHelper.flushSessionNow()
             when (AppPrefs.ramMode) {
                 RamMode.ACTIVE -> {
@@ -400,8 +407,10 @@ class DiscordWebEngine(
                 }
                 RamMode.HIBERNATED -> {
                     applyHiddenStateToPage(true)
-                    webView.onPause()
-                    mainHandler.postDelayed(hibernateRunnable, HIBERNATE_DELAY_MS)
+                    val mins = AppPrefs.hibernateMinutes
+                    if (mins > 0) {
+                        mainHandler.postDelayed(hibernateRunnable, mins * 60_000L)
+                    }
                 }
             }
         }
@@ -489,6 +498,10 @@ class DiscordWebEngine(
                 host.endsWith(".discordapp.com") ||
                 host == "discordapp.net" ||
                 host.endsWith(".discordapp.net") ||
+                host == "cdn.discordapp.com" ||
+                host == "media.discordapp.net" ||
+                host == "storage.googleapis.com" ||
+                host.endsWith(".storage.googleapis.com") ||
                 host.endsWith(".hcaptcha.com") ||
                 host == "hcaptcha.com" ||
                 host == "accounts.google.com" ||

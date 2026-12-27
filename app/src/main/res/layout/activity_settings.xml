@@ -95,6 +95,20 @@
                         android:textColor="@color/text_primary" />
                 </RadioGroup>
 
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAutoHibernateCritical"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/label_auto_hibernate_critical" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/desc_auto_hibernate_critical"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnFlushRam"
                     style="@style/Widget.Material3.Button.TonalButton"

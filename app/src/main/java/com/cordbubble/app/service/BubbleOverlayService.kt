@@ -88,6 +88,7 @@ class BubbleOverlayService : Service(),
 
     private var panelView: BackAwareFrameLayout? = null
     private var panelCard: LinearLayout? = null
+    private var panelHeader: LinearLayout? = null
     private var tvPanelTitle: TextView? = null
     private var btnPanelPin: ImageButton? = null
     private var btnPanelSidebar: ImageButton? = null
@@ -95,7 +96,24 @@ class BubbleOverlayService : Service(),
     private var sessionWarningBanner: LinearLayout? = null
     private var channelTabScroll: HorizontalScrollView? = null
     private var channelTabContainer: LinearLayout? = null
+    private var panelBodyRow: LinearLayout? = null
+    private var webViewHostWrap: FrameLayout? = null
     private var webViewContainer: FrameLayout? = null
+    // Landscape Roblox-style side column & floating pure-chat pill
+    private var landscapeSideColumn: LinearLayout? = null
+    private var btnLandTabChat: TextView? = null
+    private var btnLandTabSetting: TextView? = null
+    private var landscapeChatPane: View? = null
+    private var landscapeSettingsPane: View? = null
+    private var landscapeChannelContainer: LinearLayout? = null
+    private var landscapeFloatingActions: LinearLayout? = null
+    private var btnLandPin: ImageButton? = null
+    private var btnLandHideHeader: TextView? = null
+    private var btnLandThemeDefault: TextView? = null
+    private var btnLandThemeAmoled: TextView? = null
+    private var btnLandThemeMidnight: TextView? = null
+    private var btnLandSafeMode: TextView? = null
+    private var isLandscapeSettingsTabActive = false
     private lateinit var panelParams: WindowManager.LayoutParams
 
     // Window 4: Zalo-style floating message preview flyout (0% CPU/GPU when idle!)
@@ -225,8 +243,10 @@ class BubbleOverlayService : Service(),
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (!isPanelExpanded && !isAwaitingFilePicker &&
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        // Only auto-hibernate when user explicitly opts in AND OS hits critical memory pressure
+        if (AppPrefs.autoHibernateOnLowMemory &&
+            !isPanelExpanded && !isAwaitingFilePicker &&
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         ) {
             mainHandler.post {
                 if (!isDestroyed && !isPanelExpanded && !isAwaitingFilePicker) {
@@ -456,7 +476,11 @@ class BubbleOverlayService : Service(),
         }
         channelTabScroll = pView.findViewById(R.id.channelTabScroll)
         channelTabContainer = pView.findViewById(R.id.channelTabContainer)
+        panelHeader = pView.findViewById(R.id.panelHeader)
+        panelBodyRow = pView.findViewById(R.id.panelBodyRow)
+        webViewHostWrap = pView.findViewById(R.id.webViewHostWrap)
         webViewContainer = pView.findViewById(R.id.webViewContainer)
+        setupLandscapeSideColumn(pView)
 
         pView.onBackPressedListener = {
             if (isPanelExpanded) {
@@ -525,6 +549,134 @@ class BubbleOverlayService : Service(),
 
         // Window 4: Zalo-style preview flyout (NOT attached until a message arrives -> 0% idle cost!)
         setupPreviewFlyoutView(overlayType)
+    }
+
+    private fun setupLandscapeSideColumn(pView: View) {
+        landscapeSideColumn = pView.findViewById(R.id.landscapeSideColumn)
+        btnLandTabChat = pView.findViewById(R.id.btnLandTabChat)
+        btnLandTabSetting = pView.findViewById(R.id.btnLandTabSetting)
+        landscapeChatPane = pView.findViewById(R.id.landscapeChatPane)
+        landscapeSettingsPane = pView.findViewById(R.id.landscapeSettingsPane)
+        landscapeChannelContainer = pView.findViewById(R.id.landscapeChannelContainer)
+        landscapeFloatingActions = pView.findViewById(R.id.landscapeFloatingActions)
+        btnLandPin = pView.findViewById(R.id.btnLandPin)
+        btnLandHideHeader = pView.findViewById(R.id.btnLandHideHeader)
+        btnLandThemeDefault = pView.findViewById(R.id.btnLandThemeDefault)
+        btnLandThemeAmoled = pView.findViewById(R.id.btnLandThemeAmoled)
+        btnLandThemeMidnight = pView.findViewById(R.id.btnLandThemeMidnight)
+        btnLandSafeMode = pView.findViewById(R.id.btnLandSafeMode)
+
+        btnLandTabChat?.setOnClickListener {
+            isLandscapeSettingsTabActive = false
+            updateLandscapePaneSelection()
+        }
+        btnLandTabSetting?.setOnClickListener {
+            isLandscapeSettingsTabActive = true
+            updateLandscapePaneSelection()
+        }
+
+        btnLandHideHeader?.setOnClickListener {
+            val next = AppPrefs.discordUiConfig.copy(
+                hideDiscordHeader = !AppPrefs.discordUiConfig.hideDiscordHeader
+            )
+            AppPrefs.discordUiConfig = next
+            applyStyleHotReload()
+        }
+        btnLandThemeDefault?.setOnClickListener {
+            AppPrefs.discordUiConfig = AppPrefs.discordUiConfig.copy(innerTheme = DiscordInnerTheme.DEFAULT)
+            applyStyleHotReload()
+        }
+        btnLandThemeAmoled?.setOnClickListener {
+            AppPrefs.discordUiConfig = AppPrefs.discordUiConfig.copy(innerTheme = DiscordInnerTheme.AMOLED_BLACK)
+            applyStyleHotReload()
+        }
+        btnLandThemeMidnight?.setOnClickListener {
+            AppPrefs.discordUiConfig = AppPrefs.discordUiConfig.copy(innerTheme = DiscordInnerTheme.MIDNIGHT)
+            applyStyleHotReload()
+        }
+        btnLandSafeMode?.setOnClickListener {
+            AppPrefs.isSafeModeEnabled = !AppPrefs.isSafeModeEnabled
+            applyStyleHotReload()
+        }
+        pView.findViewById<TextView>(R.id.btnLandSwapSide).setOnClickListener {
+            AppPrefs.landscapeSidebarOnRight = !AppPrefs.landscapeSidebarOnRight
+            updateLandscapeColumnOrder()
+            updatePanelGeometry()
+        }
+        pView.findViewById<TextView>(R.id.btnLandOpenCustomize).setOnClickListener {
+            collapsePanel()
+            startActivity(
+                Intent(this, BubbleCustomizeActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+
+        btnLandPin?.setOnClickListener { togglePinCurrentChannel() }
+        pView.findViewById<ImageButton>(R.id.btnLandReload).setOnClickListener { webEngine?.reload() }
+        pView.findViewById<ImageButton>(R.id.btnLandHideSide).setOnClickListener {
+            AppPrefs.landscapePureChatOnly = true
+            updatePanelGeometry()
+        }
+        pView.findViewById<ImageButton>(R.id.btnLandMinimize).setOnClickListener { collapsePanel() }
+        pView.findViewById<ImageButton>(R.id.btnLandShowSide).setOnClickListener {
+            AppPrefs.landscapePureChatOnly = false
+            updatePanelGeometry()
+        }
+        pView.findViewById<ImageButton>(R.id.btnLandCloseFloat).setOnClickListener { collapsePanel() }
+
+        updateLandscapePaneSelection()
+    }
+
+    private fun updateLandscapePaneSelection() {
+        val showSettings = isLandscapeSettingsTabActive
+        landscapeChatPane?.visibility = if (showSettings) View.GONE else View.VISIBLE
+        landscapeSettingsPane?.visibility = if (showSettings) View.VISIBLE else View.GONE
+
+        if (showSettings) {
+            btnLandTabSetting?.setBackgroundResource(R.drawable.bg_chip_active)
+            btnLandTabSetting?.setTextColor(Color.WHITE)
+            btnLandTabChat?.background = null
+            btnLandTabChat?.setTextColor(ContextCompat.getColor(themedContext, R.color.overlay_text_muted))
+        } else {
+            btnLandTabChat?.setBackgroundResource(R.drawable.bg_chip_active)
+            btnLandTabChat?.setTextColor(Color.WHITE)
+            btnLandTabSetting?.background = null
+            btnLandTabSetting?.setTextColor(ContextCompat.getColor(themedContext, R.color.overlay_text_muted))
+        }
+        refreshLandscapeQuickSettingChips()
+    }
+
+    private fun refreshLandscapeQuickSettingChips() {
+        val ui = AppPrefs.discordUiConfig
+        val activeColor = ContextCompat.getColor(themedContext, R.color.brand_primary)
+        val idleColor = 0xFF2A2C31.toInt()
+        btnLandHideHeader?.backgroundTintList = ColorStateList.valueOf(if (ui.hideDiscordHeader) activeColor else idleColor)
+        btnLandSafeMode?.backgroundTintList = ColorStateList.valueOf(if (AppPrefs.isSafeModeEnabled) activeColor else idleColor)
+        btnLandThemeDefault?.backgroundTintList = ColorStateList.valueOf(if (ui.innerTheme == DiscordInnerTheme.DEFAULT) activeColor else idleColor)
+        btnLandThemeAmoled?.backgroundTintList = ColorStateList.valueOf(if (ui.innerTheme == DiscordInnerTheme.AMOLED_BLACK) activeColor else idleColor)
+        btnLandThemeMidnight?.backgroundTintList = ColorStateList.valueOf(if (ui.innerTheme == DiscordInnerTheme.MIDNIGHT) activeColor else idleColor)
+    }
+
+    private fun updateLandscapeColumnOrder() {
+        val row = panelBodyRow ?: return
+        val side = landscapeSideColumn ?: return
+        val host = webViewHostWrap ?: return
+        val wantRight = AppPrefs.landscapeSidebarOnRight
+        val sideIdx = row.indexOfChild(side)
+        if (wantRight && sideIdx == 0) {
+            row.removeView(side)
+            row.addView(side)
+        } else if (!wantRight && sideIdx > 0) {
+            row.removeView(side)
+            row.addView(side, 0)
+        }
+        // Keep floating pill at top|end safely inside host
+        val lp = landscapeFloatingActions?.layoutParams as? FrameLayout.LayoutParams
+        if (lp != null) {
+            lp.gravity = Gravity.TOP or (if (wantRight) Gravity.START else Gravity.END)
+            landscapeFloatingActions?.layoutParams = lp
+        }
+        host.requestLayout()
     }
 
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
@@ -827,13 +979,17 @@ class BubbleOverlayService : Service(),
 
     private fun updateHeaderIconsState() {
         val pinned = PinnedChannelStore.isPinned(currentPath)
-        btnPanelPin?.setImageResource(if (pinned) R.drawable.ic_pin else R.drawable.ic_pin_outline)
-        btnPanelPin?.imageTintList = ColorStateList.valueOf(
+        val pinIcon = if (pinned) R.drawable.ic_pin else R.drawable.ic_pin_outline
+        val pinTint = ColorStateList.valueOf(
             ContextCompat.getColor(
                 themedContext,
                 if (pinned) R.color.brand_primary else R.color.overlay_text_muted
             )
         )
+        btnPanelPin?.setImageResource(pinIcon)
+        btnPanelPin?.imageTintList = pinTint
+        btnLandPin?.setImageResource(pinIcon)
+        btnLandPin?.imageTintList = pinTint
         val focusOnly = AppPrefs.discordUiConfig.focusChatOnly
         btnPanelSidebar?.imageTintList = ColorStateList.valueOf(
             ContextCompat.getColor(
@@ -841,6 +997,21 @@ class BubbleOverlayService : Service(),
                 if (focusOnly) R.color.brand_secondary else R.color.overlay_text_muted
             )
         )
+    }
+
+    private fun applyPanelOpaqueBackground() {
+        val opaqueColor = AppPrefs.discordUiConfig.opaqueBackgroundColor()
+        val radiusPx = resources.getDimension(R.dimen.panel_radius)
+        val strokePx = OemCompatibilityHelper.dpToPx(this, 1)
+        panelCard?.alpha = 1f
+        panelCard?.background = GradientDrawable().apply {
+            setColor(opaqueColor)
+            cornerRadius = radiusPx
+            setStroke(strokePx, 0xFF3F4147.toInt())
+        }
+        webViewHostWrap?.setBackgroundColor(opaqueColor)
+        webViewContainer?.setBackgroundColor(opaqueColor)
+        webEngine?.webView?.setBackgroundColor(opaqueColor)
     }
 
     override fun onStyleChanged() {
@@ -869,9 +1040,9 @@ class BubbleOverlayService : Service(),
         renderUnreadBadge(style)
         ivMiniAppBadge?.visibility = if (AppPrefs.showMiniAppBadge) View.VISIBLE else View.GONE
         updateHeaderIconsState()
+        refreshLandscapeQuickSettingChips()
+        applyPanelOpaqueBackground()
 
-        panelCard?.alpha = style.panelAlphaPercent / 100f
-        channelTabScroll?.visibility = if (AppPrefs.tabBarMode == TabBarMode.HIDDEN) View.GONE else View.VISIBLE
         renderChannelTabs()
         updatePanelGeometry()
         webEngine?.applyCompactCssNow()
@@ -884,39 +1055,83 @@ class BubbleOverlayService : Service(),
         val bounds = OemCompatibilityHelper.getSafeScreenBounds(this)
         val isLandscape = bounds.totalWidth > bounds.totalHeight
 
-        // Window height already excludes activeBottomInset (NO double-subtraction in view padding!)
+        // Toggle Portrait vs Roblox-style Landscape layout cleanly (ZERO overlap!)
+        if (isLandscape) {
+            panelHeader?.visibility = View.GONE
+            channelTabScroll?.visibility = View.GONE
+            val pureChat = AppPrefs.landscapePureChatOnly
+            landscapeSideColumn?.visibility = if (pureChat) View.GONE else View.VISIBLE
+            landscapeFloatingActions?.visibility = if (pureChat) View.VISIBLE else View.GONE
+            updateLandscapeColumnOrder()
+        } else {
+            panelHeader?.visibility = View.VISIBLE
+            channelTabScroll?.visibility = if (AppPrefs.tabBarMode == TabBarMode.HIDDEN) View.GONE else View.VISIBLE
+            landscapeSideColumn?.visibility = View.GONE
+            landscapeFloatingActions?.visibility = View.GONE
+        }
+
+        // Window height already excludes activeBottomInset (NO double-subtraction!)
         val activeBottomInset = maxOf(currentImeBottomPx, currentSystemBarBottomPx)
-        val basePad = OemCompatibilityHelper.dpToPx(this, 6)
+        val basePad = OemCompatibilityHelper.dpToPx(this, if (isLandscape) 4 else 6)
         pView.setPadding(basePad, basePad, basePad, basePad)
 
-        val widthPct = if (isLandscape) style.panelWidthPercent.coerceAtMost(72) else style.panelWidthPercent
-        val desiredW = (bounds.usableWidth * widthPct / 100f).toInt().coerceAtLeast(
-            OemCompatibilityHelper.dpToPx(this, 260)
-        )
-
         val availableH = (bounds.totalHeight - bounds.safeTop - activeBottomInset).coerceAtLeast(
-            OemCompatibilityHelper.dpToPx(this, 220)
+            OemCompatibilityHelper.dpToPx(this, 200)
         )
-        val desiredH = if (currentImeBottomPx > 0) {
-            (availableH - OemCompatibilityHelper.dpToPx(this, 8)).coerceAtLeast(
-                OemCompatibilityHelper.dpToPx(this, 220)
-            )
-        } else {
-            val hPct = if (isLandscape) style.panelHeightPercent.coerceAtLeast(78) else style.panelHeightPercent
-            (availableH * hPct / 100f).toInt().coerceAtLeast(OemCompatibilityHelper.dpToPx(this, 280))
-        }
 
-        panelParams.width = desiredW.coerceAtMost(bounds.usableWidth)
-        panelParams.height = desiredH.coerceAtMost(availableH)
-        panelParams.gravity = if (currentImeBottomPx > 0) {
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        if (isLandscape) {
+            val pureChat = AppPrefs.landscapePureChatOnly
+            val landWidthPct = if (pureChat) {
+                // Pure 1-box chat: 48%–60% safe width anchored cleanly to one side
+                (style.panelWidthPercent * 0.62f).toInt().coerceIn(48, 60)
+            } else {
+                // Split 2-column Roblox-style: comfortable side column + full chat box
+                78
+            }
+            val desiredW = (bounds.usableWidth * landWidthPct / 100f).toInt().coerceAtLeast(
+                OemCompatibilityHelper.dpToPx(this, if (pureChat) 280 else 420)
+            )
+            val desiredH = if (currentImeBottomPx > 0) {
+                (availableH - OemCompatibilityHelper.dpToPx(this, 6)).coerceAtLeast(
+                    OemCompatibilityHelper.dpToPx(this, 180)
+                )
+            } else {
+                (availableH * 0.94f).toInt().coerceAtLeast(OemCompatibilityHelper.dpToPx(this, 200))
+            }
+
+            panelParams.width = desiredW.coerceAtMost(bounds.usableWidth)
+            panelParams.height = desiredH.coerceAtMost(availableH)
+            val anchorRight = AppPrefs.landscapeSidebarOnRight || (!AppPrefs.landscapeSidebarOnRight && AppPrefs.bubblePosXRatio >= 0.5f && pureChat)
+            panelParams.gravity = Gravity.TOP or (if (anchorRight) Gravity.END else Gravity.START)
+            panelParams.x = if (anchorRight) bounds.totalWidth - bounds.safeRight else bounds.safeLeft
+            panelParams.y = bounds.safeTop + OemCompatibilityHelper.dpToPx(this, 2)
         } else {
-            Gravity.CENTER
-        }
-        panelParams.y = if (currentImeBottomPx > 0) {
-            bounds.safeTop + OemCompatibilityHelper.dpToPx(this, 4)
-        } else {
-            0
+            val desiredW = (bounds.usableWidth * style.panelWidthPercent / 100f).toInt().coerceAtLeast(
+                OemCompatibilityHelper.dpToPx(this, 260)
+            )
+            val desiredH = if (currentImeBottomPx > 0) {
+                (availableH - OemCompatibilityHelper.dpToPx(this, 8)).coerceAtLeast(
+                    OemCompatibilityHelper.dpToPx(this, 220)
+                )
+            } else {
+                (availableH * style.panelHeightPercent / 100f).toInt().coerceAtLeast(
+                    OemCompatibilityHelper.dpToPx(this, 280)
+                )
+            }
+
+            panelParams.width = desiredW.coerceAtMost(bounds.usableWidth)
+            panelParams.height = desiredH.coerceAtMost(availableH)
+            panelParams.x = 0
+            panelParams.gravity = if (currentImeBottomPx > 0) {
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            } else {
+                Gravity.CENTER
+            }
+            panelParams.y = if (currentImeBottomPx > 0) {
+                bounds.safeTop + OemCompatibilityHelper.dpToPx(this, 4)
+            } else {
+                0
+            }
         }
 
         if (isPanelAttached && pView.isAttachedToWindow) {
@@ -1065,17 +1280,25 @@ class BubbleOverlayService : Service(),
         val container = channelTabContainer ?: return
         val mode = AppPrefs.tabBarMode
 
-        if (mode == TabBarMode.HIDDEN) {
-            scroll.visibility = View.GONE
-            return
-        }
-        scroll.visibility = View.VISIBLE
-        container.removeAllViews()
-
         val accent = ContextCompat.getColor(themedContext, R.color.brand_primary)
         val idleTint = 0xFF2F3136.toInt()
         val pinnedList = PinnedChannelStore.getAll()
         val pinnedPaths = pinnedList.map { it.path }.toSet()
+
+        // Always keep landscape vertical channel column up-to-date even if portrait tab bar is hidden
+        renderLandscapeChannelList(pinnedList, pinnedPaths, accent)
+
+        if (mode == TabBarMode.HIDDEN) {
+            scroll.visibility = View.GONE
+            return
+        }
+        val bounds = OemCompatibilityHelper.getSafeScreenBounds(this)
+        if (bounds.totalWidth > bounds.totalHeight) {
+            scroll.visibility = View.GONE
+        } else {
+            scroll.visibility = View.VISIBLE
+        }
+        container.removeAllViews()
 
         // 1. Pinned channels first
         for (ch in pinnedList) {
@@ -1138,6 +1361,62 @@ class BubbleOverlayService : Service(),
                 }
                 container.addView(tabView)
             }
+        }
+
+        // Already rendered at top of renderChannelTabs()
+    }
+
+    private fun renderLandscapeChannelList(
+        pinnedList: List<com.cordbubble.app.core.prefs.PinnedChannel>,
+        pinnedPaths: Set<String>,
+        accent: Int
+    ) {
+        val landContainer = landscapeChannelContainer ?: return
+        landContainer.removeAllViews()
+        val idleTint = 0xFF2A2C31.toInt()
+
+        for (ch in pinnedList) {
+            val row = inflater.inflate(R.layout.item_landscape_channel, landContainer, false)
+            val ivPin = row.findViewById<ImageView>(R.id.ivLandPin)
+            val dot = row.findViewById<View>(R.id.landDot)
+            val title = row.findViewById<TextView>(R.id.tvLandTitle)
+            val btnClose = row.findViewById<ImageButton>(R.id.btnLandCloseTab)
+
+            ivPin.visibility = View.VISIBLE
+            btnClose.visibility = View.GONE
+            val dynamicMatch = recentChannels.firstOrNull { it.path == ch.path }
+            dot.visibility = if (dynamicMatch?.hasUnreadDot == true || (dynamicMatch?.unreadCount ?: 0) > 0) View.VISIBLE else View.GONE
+            title.text = PinnedChannelStore.cleanTitle(ch.name)
+            row.backgroundTintList = ColorStateList.valueOf(if (ch.path == currentPath) accent else idleTint)
+
+            row.setOnClickListener {
+                switchToChannelPath(ch.path, ch.name, dynamicMatch?.lastNotificationId)
+            }
+            landContainer.addView(row)
+        }
+
+        for (ch in recentChannels) {
+            if (ch.path in pinnedPaths) continue
+            val row = inflater.inflate(R.layout.item_landscape_channel, landContainer, false)
+            val ivPin = row.findViewById<ImageView>(R.id.ivLandPin)
+            val dot = row.findViewById<View>(R.id.landDot)
+            val title = row.findViewById<TextView>(R.id.tvLandTitle)
+            val btnClose = row.findViewById<ImageButton>(R.id.btnLandCloseTab)
+
+            ivPin.visibility = View.GONE
+            btnClose.visibility = View.VISIBLE
+            dot.visibility = if (ch.hasUnreadDot || ch.unreadCount > 0) View.VISIBLE else View.GONE
+            title.text = PinnedChannelStore.cleanTitle(ch.title)
+            row.backgroundTintList = ColorStateList.valueOf(if (ch.path == currentPath) accent else idleTint)
+
+            row.setOnClickListener {
+                switchToChannelPath(ch.path, ch.title, ch.lastNotificationId)
+            }
+            btnClose.setOnClickListener {
+                recentChannels.removeAll { it.path == ch.path }
+                renderChannelTabs()
+            }
+            landContainer.addView(row)
         }
     }
 

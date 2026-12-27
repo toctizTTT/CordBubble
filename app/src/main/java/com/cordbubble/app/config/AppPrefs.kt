@@ -27,6 +27,11 @@ object AppPrefs {
     private const val KEY_MSG_PREVIEW_MAX_LINES = "msg_preview_max_lines"
     private const val KEY_HIDE_PREVIEW_LANDSCAPE = "hide_preview_landscape"
     private const val KEY_SHOW_MINI_APP_BADGE = "show_mini_app_badge"
+    private const val KEY_HIBERNATE_MINUTES = "hibernate_minutes"
+    private const val KEY_AUTO_HIBERNATE_LOW_MEM = "auto_hibernate_on_low_memory"
+    private const val KEY_LAST_CHANNEL_URL = "last_channel_url"
+    private const val KEY_LANDSCAPE_PURE_CHAT = "landscape_pure_chat_only"
+    private const val KEY_LANDSCAPE_SIDEBAR_RIGHT = "landscape_sidebar_on_right"
     private const val AVATAR_FILE_NAME = "custom_avatar.png"
 
     private lateinit var prefs: SharedPreferences
@@ -134,6 +139,42 @@ object AppPrefs {
         get() = prefs.getBoolean(KEY_SHOW_MINI_APP_BADGE, true)
         set(value) {
             prefs.edit().putBoolean(KEY_SHOW_MINI_APP_BADGE, value).apply()
+        }
+
+    /** Default 0 = auto-hibernate disabled so Discord stays alive when minimized. */
+    var hibernateMinutes: Int
+        get() = prefs.getInt(KEY_HIBERNATE_MINUTES, 0).coerceAtLeast(0)
+        set(value) {
+            prefs.edit().putInt(KEY_HIBERNATE_MINUTES, value.coerceAtLeast(0)).apply()
+        }
+
+    /** Default false = only manual "Xả RAM" or critical memory when user opts in. */
+    var autoHibernateOnLowMemory: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_HIBERNATE_LOW_MEM, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_HIBERNATE_LOW_MEM, value).apply()
+        }
+
+    var lastChannelUrl: String
+        get() = prefs.getString(KEY_LAST_CHANNEL_URL, "https://discord.com/channels/@me")
+            ?.takeIf { it.startsWith("https://discord.com/channels") }
+            ?: "https://discord.com/channels/@me"
+        set(value) {
+            if (value.startsWith("https://discord.com/channels")) {
+                prefs.edit().putString(KEY_LAST_CHANNEL_URL, value).apply()
+            }
+        }
+
+    var landscapePureChatOnly: Boolean
+        get() = prefs.getBoolean(KEY_LANDSCAPE_PURE_CHAT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LANDSCAPE_PURE_CHAT, value).apply()
+        }
+
+    var landscapeSidebarOnRight: Boolean
+        get() = prefs.getBoolean(KEY_LANDSCAPE_SIDEBAR_RIGHT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LANDSCAPE_SIDEBAR_RIGHT, value).apply()
         }
 
     fun effectiveCompactCssEnabled(): Boolean = isCompactCssEnabled && !isSafeModeEnabled

@@ -49,6 +49,11 @@ class SettingsActivity : AppCompatActivity() {
             CordBubbleApp.instance.notifyStyleChanged()
         }
 
+        binding.switchAutoHibernateCritical.isChecked = AppPrefs.autoHibernateOnLowMemory
+        binding.switchAutoHibernateCritical.setOnCheckedChangeListener { _, checked ->
+            AppPrefs.autoHibernateOnLowMemory = checked
+        }
+
         binding.btnFlushRam.setOnClickListener {
             BubbleOverlayService.flushRam(this)
             Toast.makeText(this, R.string.msg_ram_flushed, Toast.LENGTH_SHORT).show()

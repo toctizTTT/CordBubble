@@ -1,23 +1,24 @@
-/* CordBubble Compact Zalo-style Layout
- * Uses only semantic attributes and stable class prefixes (never random hashes).
+/* CordBubble Compact Zalo-style Layout (v2.4)
+ * Uses scoped semantic/prefix selectors so slash command popups & modals stay intact.
+ * NO content-visibility: auto (prevents scroll stutter inside WebView).
  * Toggleable at runtime via Settings -> Safe Mode.
  */
 
-html, body {
+html, body, #app-mount {
     overscroll-behavior: contain !important;
     -webkit-tap-highlight-color: transparent !important;
 }
 
-/* Narrow the guild rail gently on compact floating panels */
 @media (max-width: 560px) {
-    nav[class*="guilds_"],
-    [class*="guilds_"] {
+    /* Narrow only the outer guild rail when sidebar is shown */
+    [class*="base_"] > [class*="content_"] > nav[class*="guilds_"],
+    [class*="app_"] nav[class*="guilds_"] {
         width: 56px !important;
         min-width: 56px !important;
     }
 
-    div[class*="sidebar_"],
-    aside[class*="sidebar_"] {
+    [class*="base_"] > [class*="content_"] > [class*="sidebar_"],
+    [class*="base_"] > [class*="content_"] > div > [class*="sidebar_"] {
         width: 196px !important;
         min-width: 180px !important;
         max-width: 220px !important;
@@ -31,7 +32,7 @@ html, body {
     }
 
     [class*="scrollerContent_"] {
-        padding-bottom: 12px !important;
+        padding-bottom: 24px !important;
     }
 
     [class*="message_"] {
@@ -39,27 +40,22 @@ html, body {
         padding-bottom: 2px !important;
     }
 
-    /* Compact composer bar so keyboard leaves plenty of message height */
+    /* Compact composer bar while preserving overflow: visible for slash commands */
     form[class*="form_"] {
         padding-left: 8px !important;
         padding-right: 8px !important;
         margin-bottom: 4px !important;
+        overflow: visible !important;
     }
 
     [class*="channelTextArea_"] {
         margin-bottom: 4px !important;
         border-radius: 14px !important;
+        overflow: visible !important;
     }
 
     [class*="textArea_"] {
         min-height: 38px !important;
-    }
-
-    /* Keep top toolbar compact */
-    section[class*="title_"],
-    header[class*="toolbar_"] {
-        min-height: 42px !important;
-        height: 42px !important;
     }
 
     /* Hide desktop-only clutter */
@@ -73,7 +69,7 @@ html, body {
         overflow: hidden !important;
     }
 
-    /* Hide horizontal scrollbars inside compact panel */
+    /* Subtle thin scrollbars */
     ::-webkit-scrollbar {
         width: 3px !important;
         height: 3px !important;
@@ -91,7 +87,24 @@ html, body {
     overflow-wrap: anywhere !important;
 }
 
-img[class*="imageZoom_"],
-[class*="imageWrapper_"] {
+[class*="messagesWrapper_"] [class*="imageWrapper_"] {
     max-width: 100% !important;
+}
+
+/* Guarantee slash command / mention autocomplete popup is never clipped */
+[class*="autocomplete_"],
+[class*="autocompleteInner_"] {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    max-height: 45vh !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    z-index: 1000 !important;
+}
+
+[class*="autocomplete_"] [class*="rail_"] {
+    display: flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
 }
