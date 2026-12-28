@@ -554,13 +554,15 @@
         category: "messaging",
         defaultEnabled: true,
         styles:
-            ".cb-ts-btn{height:28px;min-width:28px;padding:0 6px;margin-right:4px;border:1px solid #262626;border-radius:4px;background:#141414;color:#FAFAFA;font-size:11px;font-weight:700;cursor:pointer;}" +
+            ".cb-ts-btn{width:28px;height:28px;min-width:28px;max-width:28px;padding:0;margin:0 2px;display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 28px;border:1px solid var(--fc-border,#262626);border-radius:6px;background:transparent;color:var(--fc-text-secondary,#A1A1AA);font-size:12px;font-weight:700;line-height:1;cursor:pointer;}" +
+            ".cb-ts-btn:active{background:var(--fc-surface-elevated,#1C1C1C);color:var(--fc-text,#FAFAFA);}" +
             ".cb-ts-pop{position:fixed;bottom:68px;left:12px;right:12px;z-index:1200;background:#141414;border:1px solid #262626;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;color:#FAFAFA;font-size:12px;}" +
             ".cb-ts-row{display:flex;gap:6px;flex-wrap:wrap;}" +
             ".cb-ts-row button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:6px 10px;font-weight:700;font-size:11px;cursor:pointer;}",
         onMount: function (ctx) {
-            ctx.setStat("ACTIVE", 0, "Đã gắn nút chọn giờ cạnh ô nhập");
+            ctx.setStat("WAITING", 0, "Đang chờ hàng nút trong ô nhập");
             ctx.registerSlot("message-input-bar", "ts-picker", function () {
+                ctx.setStat("ACTIVE", 1, "Đã gắn nút T vào thanh công cụ ô nhập");
                 var btn = document.createElement("button");
                 btn.type = "button";
                 btn.className = "cb-ts-btn";
@@ -912,8 +914,14 @@
         category: "messaging",
         defaultEnabled: true,
         styles:
-            ".cb-tr-btn{margin-left:6px;background:transparent;color:#A1A1AA;border:1px solid #262626;border-radius:3px;font-size:9.5px;font-weight:700;padding:1px 5px;cursor:pointer;}" +
-            ".cb-tr-box{margin-top:3px;padding:4px 8px;border-left:2px solid #FFFFFF;background:#141414;color:#FAFAFA;font-size:12px;}",
+            ".cb-tr-row{display:flex;justify-content:flex-start;width:100%;margin-top:2px;line-height:1.1;}" +
+            '[data-cb-self="true"] .cb-tr-row{justify-content:flex-end;}' +
+            '[data-cb-self="false"] .cb-tr-row{justify-content:flex-start;}' +
+            ".cb-tr-btn{display:inline-flex;align-items:center;background:transparent;border:0;padding:0 2px;margin:0;color:var(--fc-text-secondary,#A1A1AA);font-size:10.5px;font-weight:500;line-height:1.2;opacity:0.65;cursor:pointer;text-align:left;}" +
+            ".cb-tr-btn:active{opacity:1;color:var(--fc-text,#FAFAFA);}" +
+            ".cb-tr-box{display:inline-block;max-width:85%;margin-top:3px;padding:4px 8px;border-left:2px solid var(--fc-accent,#E31B1B);border-radius:4px;background:var(--fc-surface,#141414);color:var(--fc-text,#FAFAFA);font-size:11.5px;line-height:1.35;text-align:left;}" +
+            '[data-cb-self="true"] .cb-tr-box{align-self:flex-end;margin-left:auto;border-left:0;border-right:2px solid var(--fc-accent,#E31B1B);}' +
+            '[data-cb-self="false"] .cb-tr-box{align-self:flex-start;margin-right:auto;}',
         onMount: function (ctx) {
             var attached = 0;
             ctx.setStat("WAITING", 0, "Đang chờ tin nhắn trên kênh");
@@ -922,36 +930,49 @@
                 for (var i = 0; i < items.length; i++) {
                     var el = items[i];
                     if (el.querySelector(".cb-tr-btn")) continue;
-                    var text = getMessageText(el);
-                    if (!text || text.length < 3) continue;
-                    var header = el.querySelector('[class*="header_"], [class*="contents_"]');
-                    if (!header) continue;
+                    var text = getMessageText(el).trim();
+                    if (text.length < 2) continue;
+                    if (!/[a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF\u3000-\u9FFF\uAC00-\uD7AF\u0400-\u04FF]/.test(text)) continue;
+                    var contents = el.querySelector('[class*="contents_"]');
+                    var contentNode = el.querySelector('[id^="message-content-"], [class*="messageContent_"]');
+                    var host = contents || el;
+                    var row = document.createElement("div");
+                    row.className = "cb-tr-row";
                     var btn = document.createElement("button");
                     btn.type = "button";
                     btn.className = "cb-tr-btn";
                     btn.textContent = "Dịch";
-                    (function (msgEl, b, t) {
+                    (function (msgEl, parentHost, trRow, b, t) {
                         b.addEventListener("click", function (ev) {
                             ev.stopPropagation();
                             var old = msgEl.querySelector(".cb-tr-box");
-                            if (old) { old.parentNode.removeChild(old); return; }
+                            if (old && old.parentNode) { old.parentNode.removeChild(old); return; }
                             var box = document.createElement("div");
                             box.className = "cb-tr-box";
                             box.textContent = "Đang dịch…";
-                            msgEl.appendChild(box);
+                            if (trRow.nextSibling && parentHost.insertBefore) {
+                                parentHost.insertBefore(box, trRow.nextSibling);
+                            } else {
+                                parentHost.appendChild(box);
+                            }
                             var reqId = "tr_" + (++trSeq);
                             trCallbacks[reqId] = box;
                             post({ type: "translate_text", reqId: reqId, text: t, targetLang: "vi" });
                         });
-                    })(el, btn, text);
-                    header.appendChild(btn);
+                    })(el, host, row, btn, text);
+                    row.appendChild(btn);
+                    if (contentNode && contentNode.parentNode === host && contentNode.nextSibling && host.insertBefore) {
+                        host.insertBefore(row, contentNode.nextSibling);
+                    } else {
+                        host.appendChild(row);
+                    }
                     attached += 1;
                     ctx.setStat("ACTIVE", attached, "Đã gắn nút Dịch lên " + attached + " tin nhắn");
                 }
             });
         },
         onUnmount: function () {
-            var a = document.querySelectorAll(".cb-tr-btn,.cb-tr-box");
+            var a = document.querySelectorAll(".cb-tr-row,.cb-tr-btn,.cb-tr-box");
             for (var i = 0; i < a.length; i++) if (a[i].parentNode) a[i].parentNode.removeChild(a[i]);
         }
     });
@@ -1249,9 +1270,15 @@
                     } else {
                         var hh = String(dt.getHours()).padStart(2, "0");
                         var mm = String(dt.getMinutes()).padStart(2, "0");
-                        var dd = String(dt.getDate()).padStart(2, "0");
-                        var mo = String(dt.getMonth() + 1).padStart(2, "0");
-                        out = hh + ":" + mm + " " + dd + "/" + mo;
+                        var nowD = new Date(now);
+                        var isToday = (nowD.getFullYear() === dt.getFullYear() && nowD.getMonth() === dt.getMonth() && nowD.getDate() === dt.getDate());
+                        if (isToday) {
+                            out = hh + ":" + mm;
+                        } else {
+                            var dd = String(dt.getDate()).padStart(2, "0");
+                            var mo = String(dt.getMonth() + 1).padStart(2, "0");
+                            out = hh + ":" + mm + " " + dd + "/" + mo;
+                        }
                     }
                     if (tEl.textContent !== out) tEl.textContent = out;
                     changed += 1;
@@ -1268,7 +1295,7 @@
         }
     });
 
-    // 22. MiniProfileExtras (Snowflake creation date)
+    // 22. MiniProfileExtras (Snowflake creation date — ONLY inside Profile Popout/Modal, NEVER chat headers!)
     function snowflakeToDateStr(idStr) {
         if (!/^\d{15,21}$/.test(String(idStr || ""))) return "";
         try {
@@ -1280,32 +1307,53 @@
             return String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + d.getFullYear();
         } catch (_e) { return ""; }
     }
+    function extractProfileUserId(profileEl) {
+        if (!profileEl) return "";
+        var attrId = profileEl.getAttribute ? (profileEl.getAttribute("data-user-id") || "") : "";
+        if (/^\d{15,21}$/.test(attrId)) return attrId;
+        var nested = profileEl.querySelector ? profileEl.querySelector("[data-user-id]") : null;
+        if (nested && nested.getAttribute) {
+            var nid = nested.getAttribute("data-user-id") || "";
+            if (/^\d{15,21}$/.test(nid)) return nid;
+        }
+        var media = profileEl.querySelector ? profileEl.querySelector('img[src*="/avatars/"], img[src*="/banners/"]') : null;
+        if (media) {
+            var mm = String(media.src || "").match(/\/(?:avatars|banners)\/(\d{15,21})\//);
+            if (mm) return mm[1];
+        }
+        return "";
+    }
     core.registerPlugin({
         id: "MiniProfileExtras",
         name: "Hiện ngày tạo tài khoản",
-        description: "Giải mã ngày lập tài khoản từ Snowflake ID.",
+        description: "Giải mã ngày lập tài khoản khi mở thẻ hồ sơ (Popout/Modal).",
         category: "ui",
         defaultEnabled: true,
-        styles: ".cb-created-tag{margin-left:5px;color:#8E8E93;font-size:9.5px;font-weight:500;}",
+        styles: ".cb-created-tag{display:block;margin:6px 0 2px;color:var(--fc-text-secondary,#A1A1AA);font-size:11px;font-weight:500;}",
         onMount: function (ctx) {
             var count = 0;
-            ctx.setStat("WAITING", 0, "Đang chờ tiêu đề tin nhắn có ID");
+            ctx.setStat("WAITING", 0, "Mở hồ sơ người dùng để hiện ngày tạo");
             ctx.addDomPass(function () {
-                var headers = ctx.queryAll("messageHeader");
-                for (var i = 0; i < headers.length; i++) {
-                    var h = headers[i];
-                    if (h.querySelector(".cb-created-tag")) { count += 1; continue; }
-                    var item = h.closest('[id^="chat-messages-"]');
-                    var meta = getMessageMeta(item);
-                    var dateStr = snowflakeToDateStr(meta.userId);
+                var leaked = document.querySelectorAll('[class*="messagesWrapper_"] .cb-created-tag, [id^="chat-messages-"] .cb-created-tag');
+                for (var k = 0; k < leaked.length; k++) {
+                    if (leaked[k].parentNode) leaked[k].parentNode.removeChild(leaked[k]);
+                }
+                var popouts = document.querySelectorAll('[class*="userPopout"], [class*="userProfileModal"], [class*="userProfileOuter"]');
+                for (var i = 0; i < popouts.length; i++) {
+                    var pop = popouts[i];
+                    if (pop.closest && pop.closest('[class*="messagesWrapper_"], [id^="chat-messages-"]')) continue;
+                    if (pop.querySelector(".cb-created-tag")) { count += 1; continue; }
+                    var userId = extractProfileUserId(pop);
+                    var dateStr = snowflakeToDateStr(userId);
                     if (!dateStr) continue;
-                    var tag = document.createElement("span");
+                    var host = pop.querySelector('[class*="profileBody_"], [class*="body_"], [class*="container_"], [class*="section_"]') || pop;
+                    var tag = document.createElement("div");
                     tag.className = "cb-created-tag";
-                    tag.textContent = dateStr;
-                    h.appendChild(tag);
+                    tag.textContent = "Ngày tạo tài khoản: " + dateStr;
+                    host.appendChild(tag);
                     count += 1;
                 }
-                if (count > 0) ctx.setStat("ACTIVE", count, "Đã gắn " + count + " nhãn ngày lập tài khoản");
+                if (count > 0) ctx.setStat("ACTIVE", count, "Đã gắn " + count + " ngày tạo vào hồ sơ");
             });
         },
         onUnmount: function () {

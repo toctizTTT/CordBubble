@@ -71,6 +71,7 @@
         repliedMessage: ['[class*="repliedMessage_"]', '[id^="message-reply-context-"]'],
         composerForm: ['form[class*="form_"]', '[class*="chatContent_"] form'],
         composerBox: ['[class*="channelTextArea_"]', '[class*="scrollableContainer_"]'],
+        composerButtons: ['[class*="channelTextArea_"] [class*="buttons_"]', '[class*="scrollableContainer_"] [class*="buttons_"]'],
         messageActions: ['[class*="buttonContainer_"] [class*="buttonsInner_"]', '[aria-label="Message Actions"]'],
         autocomplete: ['[class*="autocomplete_"]', '[class*="autocompleteInner_"]'],
         headerBar: ['[class*="chat_"] > section[class*="title_"]', 'header[class*="mobileHeader_"]', '[class*="headerBar_"][role="banner"]']
@@ -425,6 +426,8 @@
         var text = th.textPrimary || "#FAFAFA";
         var textSec = th.textSecondary || "#A1A1AA";
         var accent = th.accent || t.accent || "#E31B1B";
+        var chatSelfBg = th.chatSelfBg || t.chatSelfBg || input;
+        var chatOtherBg = th.chatOtherBg || t.chatOtherBg || surface;
         var radius = t.radius || "8px";
         var fontUrl = t.customFontUrl || "";
         var fontFaceCss = "";
@@ -442,6 +445,7 @@
         }
         var css = fontFaceCss + ":root{" +
             "--fc-canvas:" + bg + ";--fc-surface:" + surface + ";--fc-surface-elevated:" + input + ";" +
+            "--fc-chat-self-bg:" + chatSelfBg + ";--fc-chat-other-bg:" + chatOtherBg + ";" +
             "--fc-border:" + border + ";--fc-text:" + text + ";--fc-text-secondary:" + textSec + ";" +
             "--fc-accent:" + accent + ";--fc-radius:" + radius + ";--fc-font:" + fontVar + ";" +
             "--cb-bg:" + bg + ";--cb-input:" + input + ";--cb-accent:" + accent + ";" +
@@ -695,7 +699,7 @@
 
     function resolveSlotHost(slotName) {
         if (slotName === "chat-toolbar") return queryFirst("chatToolbar") || queryFirst("chatRoot");
-        if (slotName === "message-input-bar") return queryFirst("composerForm") || queryFirst("composerBox");
+        if (slotName === "message-input-bar") return queryFirst("composerButtons");
         if (slotName === "message-actions") return queryFirst("messageActions");
         return queryFirst("chatRoot") || document.body;
     }
@@ -721,7 +725,19 @@
                 var el = desc.renderFn(host);
                 if (el) {
                     el.setAttribute("data-cb-slot", key);
-                    host.appendChild(el);
+                    if (desc.slotName === "message-input-bar") {
+                        var emojiRef = host.querySelector('[class*="emojiButton_"], button[aria-label*="emoji" i], button[aria-label*="biểu cảm" i], [class*="expression-picker"]');
+                        while (emojiRef && emojiRef.parentNode && emojiRef.parentNode !== host) {
+                            emojiRef = emojiRef.parentNode;
+                        }
+                        if (emojiRef && emojiRef.parentNode === host) {
+                            host.insertBefore(el, emojiRef);
+                        } else {
+                            host.insertBefore(el, host.firstChild || null);
+                        }
+                    } else {
+                        host.appendChild(el);
+                    }
                 }
             } catch (err) {
                 recordError("slot:" + key, err);
@@ -1222,15 +1238,31 @@
         category: "ui",
         defaultEnabled: false,
         styles:
-            '[data-cb-self="true"] [class*="contents_"],' +
-            '[data-cb-self="false"] [class*="contents_"]{display:flex !important;flex-direction:column !important;}' +
-            '[data-cb-self="true"] [class*="messageContent_"]{align-self:flex-end !important;background:var(--fc-surface-elevated,#1E293B) !important;border:1px solid var(--fc-accent,#334155) !important;border-radius:14px 14px 3px 14px !important;padding:6px 10px !important;max-width:84% !important;margin-left:auto !important;}' +
-            '[data-cb-self="false"] [class*="messageContent_"]{align-self:flex-start !important;background:var(--fc-surface,#141414) !important;border:1px solid var(--fc-border,#262626) !important;border-radius:14px 14px 14px 3px !important;padding:6px 10px !important;max-width:84% !important;}' +
-            '[data-cb-self="true"] [class*="header_"]{text-align:right !important;margin-left:auto !important;}',
+            'li[data-cb-self="true"],li[data-cb-self="false"]{padding-left:0 !important;padding-right:0 !important;box-sizing:border-box !important;}' +
+            '[data-cb-self="true"] > [class*="cozyMessage_"],[data-cb-self="true"] > [class*="message_"],[data-cb-self="true"][class*="cozyMessage_"]{position:relative !important;padding-left:48px !important;padding-right:12px !important;box-sizing:border-box !important;}' +
+            '[data-cb-self="true"] [class*="contents_"] > img[class*="avatar_"],[data-cb-self="true"] [class*="contents_"] > [class*="avatar_"],[data-cb-self="true"] [class*="contents_"] > [class*="avatarDecoration_"]{display:none !important;}' +
+            '[data-cb-self="true"] [class*="contents_"]{display:flex !important;flex-direction:column !important;align-items:flex-end !important;margin-left:0 !important;padding-left:0 !important;padding-right:0 !important;position:static !important;}' +
+            '[data-cb-self="true"] [class*="header_"]{display:flex !important;flex-wrap:wrap !important;justify-content:flex-end !important;align-items:baseline !important;text-align:right !important;margin-left:auto !important;margin-right:0 !important;padding-left:0 !important;width:auto !important;max-width:100% !important;}' +
+            '[data-cb-self="true"] [class*="messageContent_"]{align-self:flex-end !important;width:fit-content !important;max-width:82% !important;margin-left:auto !important;margin-right:0 !important;padding:6px 10px !important;box-sizing:border-box !important;background:var(--fc-chat-self-bg,var(--fc-surface-elevated,#1E293B)) !important;border:1px solid var(--fc-border,#262626) !important;border-radius:14px 14px 4px 14px !important;text-align:left !important;word-break:break-word !important;overflow-wrap:anywhere !important;}' +
+            '[data-cb-self="true"] [class*="messageContent_"]:empty{display:none !important;padding:0 !important;border:0 !important;}' +
+            '[data-cb-self="true"] [class*="accessories_"]{display:flex !important;flex-direction:column !important;align-items:flex-end !important;margin-left:auto !important;margin-right:0 !important;padding-left:0 !important;max-width:82% !important;}' +
+            '[data-cb-self="true"] [class*="repliedMessage_"]{justify-content:flex-end !important;margin-left:auto !important;margin-right:0 !important;padding-left:0 !important;max-width:88% !important;}' +
+            '[data-cb-self="true"] [class*="repliedMessage_"]::before{display:none !important;}' +
+            '[data-cb-self="false"] > [class*="cozyMessage_"],[data-cb-self="false"] > [class*="message_"],[data-cb-self="false"][class*="cozyMessage_"]{position:relative !important;padding-left:54px !important;padding-right:28px !important;box-sizing:border-box !important;}' +
+            '[data-cb-self="false"] [class*="contents_"] > img[class*="avatar_"],[data-cb-self="false"] [class*="contents_"] > [class*="avatar_"]{position:absolute !important;left:10px !important;top:4px !important;width:34px !important;height:34px !important;margin:0 !important;}' +
+            '[data-cb-self="false"] [class*="contents_"] > [class*="avatarDecoration_"]{position:absolute !important;left:6px !important;top:0 !important;width:42px !important;height:42px !important;margin:0 !important;}' +
+            '[data-cb-self="false"] [class*="hasReply_"] [class*="contents_"] > img[class*="avatar_"],[data-cb-self="false"][class*="hasReply_"] [class*="contents_"] > img[class*="avatar_"]{top:22px !important;}' +
+            '[data-cb-self="false"] [class*="contents_"]{display:flex !important;flex-direction:column !important;align-items:flex-start !important;margin-left:0 !important;padding-left:0 !important;padding-right:0 !important;position:static !important;}' +
+            '[data-cb-self="false"] [class*="header_"]{display:flex !important;flex-wrap:wrap !important;justify-content:flex-start !important;align-items:baseline !important;text-align:left !important;margin-left:0 !important;padding-left:0 !important;max-width:100% !important;}' +
+            '[data-cb-self="false"] [class*="messageContent_"]{align-self:flex-start !important;width:fit-content !important;max-width:85% !important;margin-left:0 !important;margin-right:auto !important;padding:6px 10px !important;box-sizing:border-box !important;background:var(--fc-chat-other-bg,var(--fc-surface,#141414)) !important;border:1px solid var(--fc-border,#262626) !important;border-radius:14px 14px 14px 4px !important;text-align:left !important;word-break:break-word !important;overflow-wrap:anywhere !important;}' +
+            '[data-cb-self="false"] [class*="messageContent_"]:empty{display:none !important;padding:0 !important;border:0 !important;}' +
+            '[data-cb-self="false"] [class*="accessories_"]{display:flex !important;flex-direction:column !important;align-items:flex-start !important;margin-left:0 !important;margin-right:auto !important;padding-left:0 !important;max-width:85% !important;}' +
+            '[data-cb-self="false"] [class*="repliedMessage_"]{margin-left:0 !important;margin-bottom:2px !important;max-width:92% !important;}' +
+            '[data-cb-self="false"] [class*="repliedMessage_"]::before{left:-27px !important;width:22px !important;top:50% !important;bottom:-4px !important;}',
         onMount: function (ctx) {
-            var lastAuthorSelf = false;
             ctx.setStat("WAITING", 0, "Đang tìm tên/ID tài khoản…");
             ctx.addDomPass(function () {
+                var lastAuthorSelf = false;
                 var userStore = ctx.findStore("UserStore");
                 var me = null;
                 try { me = userStore && userStore.getCurrentUser ? userStore.getCurrentUser() : null; } catch (_e) {}

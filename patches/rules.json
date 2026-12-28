@@ -63,6 +63,10 @@
       "[class*=\"channelTextArea_\"]",
       "[class*=\"scrollableContainer_\"]"
     ],
+    "composerButtons": [
+      "[class*=\"channelTextArea_\"] [class*=\"buttons_\"]",
+      "[class*=\"scrollableContainer_\"] [class*=\"buttons_\"]"
+    ],
     "messageActions": [
       "[class*=\"buttonContainer_\"] [class*=\"buttonsInner_\"]",
       "[aria-label=\"Message Actions\"]"

@@ -300,7 +300,7 @@ object PluginCatalog {
         PluginDefinition(
             id = "MiniProfileExtras",
             name = "Hiện ngày tạo tài khoản",
-            description = "Giải mã ngày lập tài khoản từ mã số người dùng ngay cạnh tên.",
+            description = "Giải mã ngày lập tài khoản khi mở thẻ hồ sơ (Popout/Modal).",
             category = PluginCategory.UI,
             defaultEnabled = true
         ),

@@ -134,6 +134,45 @@ function makeEl(tag = "div") {
 
 const domListeners = new Map();
 const posted = [];
+const createdStyles = new Map();
+const mockChatHeader = makeEl("h3");
+const mockMessageItem = makeEl("li");
+mockMessageItem.id = "chat-messages-111222333-555666777";
+const mockAvatar = makeEl("img");
+mockAvatar.src = "https://cdn.discordapp.com/avatars/571234567890123456/abc.png";
+const mockContents = makeEl("div");
+const mockMsgContent = makeEl("div");
+mockMsgContent.textContent = "Hello world test";
+mockContents.appendChild(mockAvatar);
+mockContents.appendChild(mockChatHeader);
+mockContents.appendChild(mockMsgContent);
+mockMessageItem.appendChild(mockContents);
+const mockComposerForm = makeEl("form");
+const mockPopout = makeEl("div");
+const mockPopoutBody = makeEl("div");
+const mockPopoutAvatar = makeEl("img");
+mockPopoutAvatar.src = "https://cdn.discordapp.com/avatars/571234567890123456/abc.png";
+mockPopout.appendChild(mockPopoutAvatar);
+mockPopout.appendChild(mockPopoutBody);
+mockPopout.querySelector = (sel) => {
+  if (sel.includes("avatars")) return mockPopoutAvatar;
+  if (sel.includes("profileBody") || sel.includes("body_")) return mockPopoutBody;
+  if (sel.includes("cb-created-tag")) return mockPopoutBody.children.find((c) => c.className === "cb-created-tag") || null;
+  return null;
+};
+mockMessageItem.querySelector = (sel) => {
+  if (sel.includes("header_")) return mockChatHeader;
+  if (sel.includes("contents_")) return mockContents;
+  if (sel.includes("messageContent_")) return mockMsgContent;
+  if (sel.includes("avatars")) return mockAvatar;
+  if (sel.includes("cb-created-tag")) return mockChatHeader.children.find((c) => c.className === "cb-created-tag") || null;
+  if (sel.includes("cb-tr-btn")) return mockContents.children.find((c) => c.className === "cb-tr-row") || null;
+  return null;
+};
+mockMessageItem.closest = (sel) => (sel.includes("chat-messages-") ? mockMessageItem : null);
+mockChatHeader.closest = (sel) => (sel.includes("chat-messages-") ? mockMessageItem : null);
+mockChatHeader.querySelector = (sel) => (sel.includes("cb-created-tag") ? mockChatHeader.children.find((c) => c.className === "cb-created-tag") || null : null);
+const origMakeEl = makeEl;
 const doc = {
   readyState: "loading",
   head: null,
@@ -146,11 +185,30 @@ const doc = {
   },
   removeEventListener: () => {},
   dispatchEvent: () => {},
-  querySelector: () => null,
-  querySelectorAll: () => [],
-  getElementById: () => null,
+  querySelector: (sel) => {
+    if (sel.includes("form_")) return mockComposerForm;
+    return null;
+  },
+  querySelectorAll: (sel) => {
+    if (sel.includes("cb-created-tag")) return [];
+    if (sel.includes("h3[class*=\"header_\"]")) return [mockChatHeader];
+    if (sel.includes("chat-messages-")) return [mockMessageItem];
+    if (sel.includes("userPopout")) return [mockPopout];
+    return [];
+  },
+  getElementById: (id) => createdStyles.get(id) || null,
   getElementsByTagName: () => [],
-  createElement: (tag) => makeEl(tag)
+  createElement: (tag) => {
+    const el = origMakeEl(tag);
+    if (tag === "style") {
+      let _id = "";
+      Object.defineProperty(el, "id", {
+        get: () => _id,
+        set: (v) => { _id = String(v); createdStyles.set(_id, el); }
+      });
+    }
+    return el;
+  }
 };
 
 const pendingTimers = [];
@@ -258,9 +316,22 @@ try {
 } catch (e) {
   applyErr = e;
 }
+// Trigger scheduled DOM pass to verify MiniProfileExtras never leaks into chat headers,
+// TimestampPicker never mounts into composerForm, and TrueBubbleLayout/InlineTranslate styles match spec.
+for (const t of pendingTimers.splice(0, pendingTimers.length)) {
+  if (t.ms <= 300) {
+    try { t.fn(); } catch (_e) {}
+  }
+}
+const layer4Css = createdStyles.get("fc-layer-4-plugins")?.textContent || "";
+const leakedHeaderTags = mockChatHeader.children.filter((c) => c.className === "cb-created-tag").length;
+const popoutCreatedTag = mockPopoutBody.children.some((c) => c.className === "cb-created-tag" && c.textContent.includes("2019"));
+const leakedFormTsBtn = mockComposerForm.children.some((c) => c.className === "cb-ts-btn");
+const hasTrueBubbleFixes = layer4Css.includes("padding-left:54px !important") && layer4Css.includes("var(--fc-chat-self-bg") && layer4Css.includes('display:none !important');
+const hasCompactTrRow = layer4Css.includes(".cb-tr-row{display:flex;justify-content:flex-start") && layer4Css.includes('[data-cb-self="true"] .cb-tr-row{justify-content:flex-end;}');
 const diag = JSON.parse(core.getDiagnosticsJson());
 const errorPlugins = Object.entries(diag.pluginStats || {}).filter(([, v]) => v?.status === "FAILED");
-check(3, "35+ plugins enabled with 0 errorCount / FAILED & repeated applyConfig() clean", !applyErr && diag.errorCount === 0 && errorPlugins.length === 0 && diag.activePlugins.length >= 35, `active=${diag.activePlugins.length}, errorCount=${diag.errorCount}, failed=${errorPlugins.length}`);
+check(3, "35+ plugins enabled, 0 errors, no Snowflake leak in chat headers, T-button not in form, TrueBubble/Translate CSS valid", !applyErr && diag.errorCount === 0 && errorPlugins.length === 0 && diag.activePlugins.length >= 35 && leakedHeaderTags === 0 && popoutCreatedTag && !leakedFormTsBtn && hasTrueBubbleFixes && hasCompactTrRow, `active=${diag.activePlugins.length}, errorCount=${diag.errorCount}, failed=${errorPlugins.length}, leakedHeader=${leakedHeaderTags}, popoutDate=${popoutCreatedTag}, leakedFormTs=${leakedFormTsBtn}, tbCss=${hasTrueBubbleFixes}, trCss=${hasCompactTrRow}`);
 
 // Ensure bubble collapsed before testing notifications
 ctx.__setBubbleCollapsed(true);

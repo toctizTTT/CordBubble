@@ -215,7 +215,9 @@ data class DiscordUiConfig(
         val textHex = tokens.toHex(tokens.textPrimary)
         val textSecHex = tokens.toHex(tokens.textSecondary)
         val textMutedHex = tokens.toHex(tokens.textMuted)
-        val sb = StringBuilder(3072)
+        val chatSelfBgHex = tokens.toHex(tokens.chatSelfBg)
+        val chatOtherBgHex = tokens.toHex(tokens.chatOtherBg)
+        val sb = StringBuilder(3584)
 
         // 1. Always override BOTH legacy and Discord 2025/2026 Visual Refresh CSS variables (Light & Dark!)
         val enabledPlugins = AppPrefs.getEnabledPluginsMap()
@@ -255,6 +257,8 @@ data class DiscordUiConfig(
                 --fc-canvas: $bgHex !important;
                 --fc-surface: $surfaceHex !important;
                 --fc-surface-elevated: $inputHex !important;
+                --fc-chat-self-bg: $chatSelfBgHex !important;
+                --fc-chat-other-bg: $chatOtherBgHex !important;
                 --fc-border: $borderHex !important;
                 --fc-text: $textHex !important;
                 --fc-text-secondary: $textSecHex !important;
@@ -382,15 +386,35 @@ data class DiscordUiConfig(
             sb.append(
                 """
                 [class*="chat_"] > section[class*="title_"],
-                [class*="container_"] > section[class*="title_"][aria-label],
-                [class*="subtitleContainer_"] > section[class*="title_"],
-                header[class*="mobileHeader_"],
+                [class*="chat_"] > [class*="subtitleContainer_"],
+                [class*="page_"] > section[class*="title_"],
+                [class*="page_"] > [class*="subtitleContainer_"],
                 [class*="page_"] > [class*="titleBar_"],
+                [class*="base_"] > [class*="bar_"],
+                [class*="container_"] > section[class*="title_"][aria-label],
+                [class*="container_"] > [class*="subtitleContainer_"],
+                [class*="subtitleContainer_"] > section[class*="title_"],
+                [class*="subtitleContainer_"] > section[class*="container_"],
+                [class*="base_"] > [class*="content_"] > [class*="page_"] [role="banner"],
+                header[class*="mobileHeader_"],
+                [class*="mobileHeader_"],
                 [class*="headerBar_"][role="banner"],
-                [class*="chat_"] [role="banner"] {
+                [class*="header_"][role="banner"],
+                [class*="bar_"][role="banner"],
+                [class*="chat_"] > [role="banner"],
+                [class*="chat_"] [role="banner"],
+                [class*="chat_"] [class*="title_"][role="region"],
+                section[class*="container_"][aria-label*="Channel header" i],
+                section[class*="container_"][aria-label*="Tiêu đề kênh" i],
+                [class*="privateChannels_"] [class*="header_"][role="banner"],
+                [class*="chat_"] > [class*="container_"][class*="themed_"] {
                     display: none !important;
                     height: 0 !important;
                     min-height: 0 !important;
+                    max-height: 0 !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    border: 0 !important;
                     overflow: hidden !important;
                 }
                 """.trimIndent()
