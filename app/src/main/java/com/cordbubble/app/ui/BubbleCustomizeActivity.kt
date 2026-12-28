@@ -78,6 +78,7 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
 
     private var previewChatBmp: Bitmap? = null
     private var previewChatBmpVersion: Long = -1L
+    private var pendingExportIncludeUserScript: Boolean = false
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -844,15 +845,20 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                 return@setOnClickListener
             }
             val snapshot = SafetyRollbackManager.captureSnapshot()
-            val (parsed, err) = FloatCordThemeState.importAndValidate(raw)
-            if (parsed == null) {
-                Toast.makeText(this, err ?: getString(R.string.msg_theme_invalid), Toast.LENGTH_SHORT).show()
+            val result = FloatCordThemeState.importAndValidate(raw, allowUserScript = false)
+            if (result.state == null) {
+                Toast.makeText(this, result.error ?: getString(R.string.msg_theme_invalid), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             reloadLocalStateFromPrefs()
             CordBubbleApp.instance.notifyStyleChanged()
             startRollbackCountdown(snapshot)
-            Toast.makeText(this, R.string.msg_theme_imported, Toast.LENGTH_SHORT).show()
+            val pendingScript = result.pendingUserScript
+            if (!pendingScript.isNullOrBlank()) {
+                showQuarantinedUserScriptDialog(pendingScript, snapshot)
+            } else {
+                Toast.makeText(this, R.string.msg_theme_imported, Toast.LENGTH_SHORT).show()
+            }
         }
         binding.btnCopyJson.setOnClickListener {
             copyToClipboard("floatcord-theme", binding.etThemeJson.text?.toString().orEmpty())
@@ -863,7 +869,25 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
             if (txt.isNotBlank()) binding.etThemeJson.setText(txt)
         }
         binding.btnExportThemeFile.setOnClickListener {
-            exportThemeLauncher.launch("floatcord-theme.fctheme.json")
+            val scriptText = (binding.etUserScript.text?.toString() ?: AppPrefs.userScriptText).trim()
+            if (scriptText.isEmpty()) {
+                pendingExportIncludeUserScript = false
+                exportThemeLauncher.launch("floatcord-theme.fctheme.json")
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.dialog_export_script_title)
+                    .setMessage(R.string.dialog_export_script_desc)
+                    .setPositiveButton(R.string.btn_export_theme_safe) { _, _ ->
+                        pendingExportIncludeUserScript = false
+                        exportThemeLauncher.launch("floatcord-theme.fctheme.json")
+                    }
+                    .setNeutralButton(R.string.btn_export_include_script) { _, _ ->
+                        pendingExportIncludeUserScript = true
+                        exportThemeLauncher.launch("floatcord-theme.fctheme.json")
+                    }
+                    .setNegativeButton(R.string.btn_cancel, null)
+                    .show()
+            }
         }
         binding.btnImportThemeFile.setOnClickListener {
             importThemeLauncher.launch(arrayOf("*/*"))
@@ -1088,10 +1112,13 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
 
     private fun handleExportTheme(uri: Uri?) {
         if (uri == null) return
+        val includeScript = pendingExportIncludeUserScript
+        pendingExportIncludeUserScript = false
         val json = currentThemeState.toExportJson(
             style = currentConfig,
             quickCss = binding.etQuickCss.text?.toString() ?: AppPrefs.quickCssText,
-            userScript = binding.etUserScript.text?.toString() ?: AppPrefs.userScriptText
+            userScript = binding.etUserScript.text?.toString() ?: AppPrefs.userScriptText,
+            includeUserScript = includeScript
         )
         ioExecutor.execute {
             val ok = try {
@@ -1131,17 +1158,98 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                     return@post
                 }
                 val snapshot = SafetyRollbackManager.captureSnapshot()
-                val (parsed, err) = FloatCordThemeState.importAndValidate(raw)
-                if (parsed == null) {
-                    Toast.makeText(this, err ?: getString(R.string.msg_theme_invalid), Toast.LENGTH_SHORT).show()
+                val result = FloatCordThemeState.importAndValidate(raw, allowUserScript = false)
+                if (result.state == null) {
+                    Toast.makeText(this, result.error ?: getString(R.string.msg_theme_invalid), Toast.LENGTH_SHORT).show()
                     return@post
                 }
                 reloadLocalStateFromPrefs()
                 CordBubbleApp.instance.notifyStyleChanged()
                 startRollbackCountdown(snapshot)
-                Toast.makeText(this, R.string.msg_theme_imported, Toast.LENGTH_SHORT).show()
+                val pendingScript = result.pendingUserScript
+                if (!pendingScript.isNullOrBlank()) {
+                    showQuarantinedUserScriptDialog(pendingScript, snapshot)
+                } else {
+                    Toast.makeText(this, R.string.msg_theme_imported, Toast.LENGTH_SHORT).show()
+                }
             }
         }
+    }
+
+    private fun showQuarantinedUserScriptDialog(script: String, snapshotJson: String) {
+        val tokens = currentThemeState.resolveTokens(this)
+        val arch = currentThemeState.archetype
+        val pad = OemCompatibilityHelper.dpToPx(this, 16)
+        val innerPad = OemCompatibilityHelper.dpToPx(this, 10)
+        val strokePx = OemCompatibilityHelper.dpToPx(this, 1)
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, innerPad, pad, innerPad)
+            setBackgroundColor(tokens.canvas)
+        }
+        val titleView = TextView(this).apply {
+            text = getString(R.string.dialog_script_warn_title)
+            setTextColor(tokens.danger)
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        val descView = TextView(this).apply {
+            text = getString(R.string.dialog_script_warn_desc)
+            setTextColor(tokens.textSecondary)
+            textSize = 12.5f
+            setPadding(0, OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 6), 0, innerPad)
+        }
+        val previewLimit = 4000
+        val displayCode = if (script.length > previewLimit) {
+            script.take(previewLimit) + "\n\n... (${script.length - previewLimit} ký tự nữa)"
+        } else {
+            script
+        }
+        val codeView = TextView(this).apply {
+            text = displayCode
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 11f
+            setTextColor(tokens.textPrimary)
+            setPadding(innerPad, innerPad, innerPad, innerPad)
+            setTextIsSelectable(true)
+            background = LauncherThemeApplier.roundedRect(
+                fill = tokens.surface,
+                stroke = tokens.danger,
+                radiusPx = OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, arch.chipRadiusDp).toFloat(),
+                strokePx = strokePx
+            )
+        }
+        val scroll = android.widget.ScrollView(this).apply {
+            addView(codeView)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                OemCompatibilityHelper.dpToPx(this@BubbleCustomizeActivity, 190)
+            )
+        }
+        container.addView(titleView)
+        container.addView(descView)
+        container.addView(scroll)
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(container)
+            .setCancelable(false)
+            .setPositiveButton(R.string.btn_theme_only_skip_script) { _, _ ->
+                Toast.makeText(this, R.string.msg_theme_script_skipped, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.btn_allow_run_script) { _, _ ->
+                AppPrefs.userScriptText = script
+                isBindingControls = true
+                binding.etUserScript.setText(script)
+                isBindingControls = false
+                CordBubbleApp.instance.notifyStyleChanged()
+                startRollbackCountdown(snapshotJson)
+                Toast.makeText(this, R.string.msg_theme_script_allowed, Toast.LENGTH_SHORT).show()
+            }
+            .create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(tokens.textPrimary)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(tokens.danger)
     }
 
     private fun refreshChatPreviewBitmapAsync() {

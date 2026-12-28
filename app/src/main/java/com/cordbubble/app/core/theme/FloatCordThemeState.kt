@@ -51,6 +51,12 @@ data class FontConfig(
     }
 }
 
+data class ThemeImportResult(
+    val state: FloatCordThemeState?,
+    val pendingUserScript: String? = null,
+    val error: String? = null
+)
+
 /**
  * Unified FloatCord Theme State (schemaVersion = 2, format = "floatcord-theme").
  * Backward-compatible with legacy .cbtheme.json and schemaVersion = 1 backups.
@@ -98,7 +104,8 @@ data class FloatCordThemeState(
         style: BubbleStyleConfig = AppPrefs.styleConfig,
         quickCss: String = AppPrefs.quickCssText,
         userScript: String = AppPrefs.userScriptText,
-        enabledPlugins: Map<String, Boolean> = AppPrefs.getEnabledPluginsMap()
+        enabledPlugins: Map<String, Boolean> = AppPrefs.getEnabledPluginsMap(),
+        includeUserScript: Boolean = false
     ): String {
         val base = JSONObject(toJson())
         base.put("bubble", JSONObject().apply {
@@ -109,7 +116,9 @@ data class FloatCordThemeState(
             put("fillColor", String.format("#%06X", 0xFFFFFF and style.bubbleFillColor))
         })
         base.put("quickCss", quickCss)
-        base.put("userScript", userScript)
+        if (includeUserScript && userScript.isNotBlank()) {
+            base.put("userScript", userScript)
+        }
         val pObj = JSONObject()
         enabledPlugins.forEach { (k, v) -> pObj.put(k, v) }
         base.put("enabledPlugins", pObj)
@@ -214,9 +223,9 @@ data class FloatCordThemeState(
 
         /**
          * Validates and applies an imported .fctheme.json / .cbtheme.json / v1 JSON string.
-         * Returns null on success or a plain Vietnamese error string on failure.
+         * Never auto-persists or executes userScript unless allowUserScript = true.
          */
-        fun importAndValidate(rawJson: String): Pair<FloatCordThemeState?, String?> {
+        fun importAndValidate(rawJson: String, allowUserScript: Boolean = false): ThemeImportResult {
             return try {
                 val obj = JSONObject(rawJson)
                 val customObj = obj.optJSONObject("customColors")
@@ -224,7 +233,7 @@ data class FloatCordThemeState(
                     listOf("canvas", "surface", "accent", "textPrimary").forEach { key ->
                         val hex = customObj.optString(key, "")
                         if (hex.isNotBlank() && !ThemeTokens.isValidHex(hex)) {
-                            return null to "Mã màu '$key' chưa đúng định dạng #RRGGBB."
+                            return ThemeImportResult(null, null, "Mã màu '$key' chưa đúng định dạng #RRGGBB.")
                         }
                     }
                 }
@@ -246,7 +255,15 @@ data class FloatCordThemeState(
                     ).clamped()
                 }
                 if (obj.has("quickCss")) AppPrefs.quickCssText = obj.optString("quickCss", "")
-                if (obj.has("userScript")) AppPrefs.userScriptText = obj.optString("userScript", "")
+                val rawScript = if (obj.has("userScript")) obj.optString("userScript", "").trim() else ""
+                val quarantinedScript = if (rawScript.isNotEmpty() && !allowUserScript) {
+                    rawScript
+                } else {
+                    if (allowUserScript && obj.has("userScript")) {
+                        AppPrefs.userScriptText = rawScript
+                    }
+                    null
+                }
                 obj.optJSONObject("enabledPlugins")?.let { pObj ->
                     val keys = pObj.keys()
                     while (keys.hasNext()) {
@@ -254,9 +271,9 @@ data class FloatCordThemeState(
                         AppPrefs.setPluginEnabled(k, pObj.optBoolean(k, false))
                     }
                 }
-                parsed to null
+                ThemeImportResult(state = parsed, pendingUserScript = quarantinedScript, error = null)
             } catch (_: Exception) {
-                null to "Tệp giao diện không đúng cú pháp JSON."
+                ThemeImportResult(null, null, "Tệp giao diện không đúng cú pháp JSON.")
             }
         }
     }

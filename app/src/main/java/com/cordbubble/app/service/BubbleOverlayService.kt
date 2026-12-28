@@ -95,6 +95,7 @@ class BubbleOverlayService : Service(),
     private var panelView: BackAwareFrameLayout? = null
     private var panelCard: LinearLayout? = null
     private var panelHeader: LinearLayout? = null
+    private var panelHeaderDivider: View? = null
     private var tvPanelTitle: TextView? = null
     private var btnPanelRamChip: LinearLayout? = null
     private var ramChipDot: View? = null
@@ -104,6 +105,8 @@ class BubbleOverlayService : Service(),
     private var tvRamDetailSub: TextView? = null
     private var tvRamDetailJs: TextView? = null
     private var tvRamDetailDevice: TextView? = null
+    private var btnRamDetailFlush: TextView? = null
+    private var btnRamDetailClose: TextView? = null
     private val ramTickRunnable = object : Runnable {
         override fun run() {
             if (isDestroyed || !isPanelExpanded || isAwaitingFilePicker) return
@@ -111,12 +114,22 @@ class BubbleOverlayService : Service(),
             mainHandler.postDelayed(this, 2_500L)
         }
     }
+    private var btnPanelMarkRead: ImageButton? = null
     private var btnPanelPin: ImageButton? = null
+    private var btnPanelPinnedList: ImageButton? = null
+    private var btnPanelReload: ImageButton? = null
+    private var btnPanelCustomize: ImageButton? = null
     private var btnPanelSidebar: ImageButton? = null
     private var btnPanelHideKeyboard: ImageButton? = null
+    private var btnPanelMinimize: ImageButton? = null
     private var panelProgress: ProgressBar? = null
     private var sessionWarningBanner: LinearLayout? = null
+    private var tvSessionWarningText: TextView? = null
+    private var btnBannerRelogin: TextView? = null
     private var clipboardSuggestBanner: LinearLayout? = null
+    private var tvClipSuggestText: TextView? = null
+    private var btnClipPasteNow: TextView? = null
+    private var btnClipDismiss: ImageButton? = null
     private var pendingClipImageUri: Uri? = null
     private var lastPromptedClipUri: String = ""
     private var channelTabScroll: HorizontalScrollView? = null
@@ -138,6 +151,10 @@ class BubbleOverlayService : Service(),
     private var btnLandThemeAmoled: TextView? = null
     private var btnLandThemeMidnight: TextView? = null
     private var btnLandSafeMode: TextView? = null
+    private var btnLandSwapSide: TextView? = null
+    private var btnLandOpenCustomize: TextView? = null
+    private var btnLandShowSide: ImageButton? = null
+    private var btnLandCloseFloat: ImageButton? = null
     private var isLandscapeSettingsTabActive = false
     private var isLandscapeDrawerOpen = true
     private var lastNotifDedupSig = ""
@@ -539,30 +556,43 @@ class BubbleOverlayService : Service(),
             card.visibility = if (show) View.VISIBLE else View.GONE
             if (show) updatePanelRamHudNow()
         }
-        pView.findViewById<TextView>(R.id.btnRamDetailFlush).setOnClickListener {
+        btnRamDetailFlush = pView.findViewById(R.id.btnRamDetailFlush)
+        btnRamDetailFlush?.setOnClickListener {
             ramDetailCard?.visibility = View.GONE
             collapsePanel()
             webEngine?.forceHibernateNow()
             Toast.makeText(themedContext, R.string.msg_ram_flushed, Toast.LENGTH_SHORT).show()
         }
-        pView.findViewById<TextView>(R.id.btnRamDetailClose).setOnClickListener {
+        btnRamDetailClose = pView.findViewById(R.id.btnRamDetailClose)
+        btnRamDetailClose?.setOnClickListener {
             ramDetailCard?.visibility = View.GONE
         }
+        panelHeaderDivider = pView.findViewById(R.id.panelHeaderDivider)
+        btnPanelMarkRead = pView.findViewById(R.id.btnPanelMarkRead)
         btnPanelPin = pView.findViewById(R.id.btnPanelPin)
+        btnPanelPinnedList = pView.findViewById(R.id.btnPanelPinnedList)
+        btnPanelReload = pView.findViewById(R.id.btnPanelReload)
+        btnPanelCustomize = pView.findViewById(R.id.btnPanelCustomize)
         btnPanelSidebar = pView.findViewById(R.id.btnPanelSidebar)
         btnPanelHideKeyboard = pView.findViewById(R.id.btnPanelHideKeyboard)
+        btnPanelMinimize = pView.findViewById(R.id.btnPanelMinimize)
         btnPanelHideKeyboard?.setOnClickListener { hideKeyboardCleanly() }
         panelProgress = pView.findViewById(R.id.panelProgress)
         sessionWarningBanner = pView.findViewById(R.id.sessionWarningBanner)
+        tvSessionWarningText = pView.findViewById(R.id.tvSessionWarningText)
         clipboardSuggestBanner = pView.findViewById(R.id.clipboardSuggestBanner)
-        pView.findViewById<TextView>(R.id.btnClipPasteNow).setOnClickListener {
+        tvClipSuggestText = pView.findViewById(R.id.tvClipSuggestText)
+        btnClipPasteNow = pView.findViewById(R.id.btnClipPasteNow)
+        btnClipPasteNow?.setOnClickListener {
             pastePendingClipboardImage()
         }
-        pView.findViewById<ImageButton>(R.id.btnClipDismiss).setOnClickListener {
+        btnClipDismiss = pView.findViewById(R.id.btnClipDismiss)
+        btnClipDismiss?.setOnClickListener {
             pendingClipImageUri = null
             clipboardSuggestBanner?.visibility = View.GONE
         }
-        pView.findViewById<TextView>(R.id.btnBannerRelogin).setOnClickListener {
+        btnBannerRelogin = pView.findViewById(R.id.btnBannerRelogin)
+        btnBannerRelogin?.setOnClickListener {
             collapsePanel()
             startActivity(
                 Intent(this, LoginActivity::class.java)
@@ -815,12 +845,14 @@ class BubbleOverlayService : Service(),
             AppPrefs.isSafeModeEnabled = !AppPrefs.isSafeModeEnabled
             applyStyleHotReload()
         }
-        pView.findViewById<TextView>(R.id.btnLandSwapSide).setOnClickListener {
+        btnLandSwapSide = pView.findViewById(R.id.btnLandSwapSide)
+        btnLandSwapSide?.setOnClickListener {
             AppPrefs.landscapeSidebarOnRight = !AppPrefs.landscapeSidebarOnRight
             updateLandscapeColumnOrder()
             updatePanelGeometry()
         }
-        pView.findViewById<TextView>(R.id.btnLandOpenCustomize).setOnClickListener {
+        btnLandOpenCustomize = pView.findViewById(R.id.btnLandOpenCustomize)
+        btnLandOpenCustomize?.setOnClickListener {
             collapsePanel()
             startActivity(
                 Intent(this, BubbleCustomizeActivity::class.java)
@@ -828,11 +860,13 @@ class BubbleOverlayService : Service(),
             )
         }
 
-        pView.findViewById<ImageButton>(R.id.btnLandShowSide).setOnClickListener {
+        btnLandShowSide = pView.findViewById(R.id.btnLandShowSide)
+        btnLandShowSide?.setOnClickListener {
             AppPrefs.landscapePureChatOnly = false
             updatePanelGeometry()
         }
-        pView.findViewById<ImageButton>(R.id.btnLandCloseFloat).setOnClickListener { collapsePanel() }
+        btnLandCloseFloat = pView.findViewById(R.id.btnLandCloseFloat)
+        btnLandCloseFloat?.setOnClickListener { collapsePanel() }
 
         updateLandscapePaneSelection()
     }
@@ -1415,22 +1449,15 @@ class BubbleOverlayService : Service(),
     }
 
     private fun updateHeaderIconsState() {
+        val tokens = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent().resolveTokens(this)
         val pinned = PinnedChannelStore.isPinned(currentPath)
         val pinIcon = if (pinned) R.drawable.ic_pin else R.drawable.ic_pin_outline
-        val pinTint = ColorStateList.valueOf(
-            ContextCompat.getColor(
-                themedContext,
-                if (pinned) R.color.brand_primary else R.color.overlay_text_muted
-            )
-        )
+        val pinTint = ColorStateList.valueOf(if (pinned) tokens.accent else tokens.textSecondary)
         btnPanelPin?.setImageResource(pinIcon)
         btnPanelPin?.imageTintList = pinTint
         val focusOnly = AppPrefs.discordUiConfig.focusChatOnly
         btnPanelSidebar?.imageTintList = ColorStateList.valueOf(
-            ContextCompat.getColor(
-                themedContext,
-                if (focusOnly) R.color.brand_secondary else R.color.overlay_text_muted
-            )
+            if (focusOnly) tokens.accent else tokens.textSecondary
         )
     }
 
@@ -1439,6 +1466,8 @@ class BubbleOverlayService : Service(),
         val tokens = state.resolveTokens(this)
         val arch = state.archetype
         val radiusPx = OemCompatibilityHelper.dpToPx(this, arch.cardRadiusDp).toFloat()
+        val chipRadPx = OemCompatibilityHelper.dpToPx(this, arch.chipRadiusDp).toFloat()
+        val stroke1 = OemCompatibilityHelper.dpToPx(this, 1)
         val strokePx = if (arch.showBorders) OemCompatibilityHelper.dpToPx(this, maxOf(1, arch.borderWidthDp)) else 0
         panelCard?.elevation = 0f
         panelCard?.alpha = 1f
@@ -1448,26 +1477,84 @@ class BubbleOverlayService : Service(),
             if (strokePx > 0) setStroke(strokePx, tokens.border)
         }
         panelHeader?.setBackgroundColor(tokens.surface)
+        panelHeaderDivider?.setBackgroundColor(tokens.border)
         tvPanelTitle?.setTextColor(tokens.textPrimary)
+
+        val secondaryTint = ColorStateList.valueOf(tokens.textSecondary)
+        val primaryTint = ColorStateList.valueOf(tokens.textPrimary)
+        btnPanelMarkRead?.imageTintList = secondaryTint
+        btnPanelPinnedList?.imageTintList = secondaryTint
+        btnPanelReload?.imageTintList = secondaryTint
+        btnPanelCustomize?.imageTintList = secondaryTint
+        btnPanelHideKeyboard?.imageTintList = primaryTint
+        btnPanelMinimize?.imageTintList = primaryTint
+        updateHeaderIconsState()
+
+        panelProgress?.indeterminateTintList = ColorStateList.valueOf(tokens.accent)
+        panelProgress?.progressBackgroundTintList = ColorStateList.valueOf(tokens.border)
+
+        val accentChipBg = ColorStateList.valueOf(tokens.accent)
+        val idleChipBg = ColorStateList.valueOf(tokens.surfaceElevated)
         btnPanelRamChip?.background = GradientDrawable().apply {
             setColor(tokens.surfaceElevated)
-            cornerRadius = OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, arch.chipRadiusDp).toFloat()
-            setStroke(OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 1), tokens.border)
+            cornerRadius = chipRadPx
+            setStroke(stroke1, tokens.border)
         }
         tvRamChipText?.setTextColor(tokens.textPrimary)
         ramDetailCard?.background = GradientDrawable().apply {
             setColor(tokens.surface)
             if (arch.showBorders) {
-                setStroke(OemCompatibilityHelper.dpToPx(this@BubbleOverlayService, 1), tokens.border)
+                setStroke(stroke1, tokens.border)
             }
         }
         tvRamDetailApp?.setTextColor(tokens.textPrimary)
         tvRamDetailSub?.setTextColor(tokens.textSecondary)
         tvRamDetailJs?.setTextColor(tokens.textSecondary)
         tvRamDetailDevice?.setTextColor(tokens.textSecondary)
+        btnRamDetailFlush?.backgroundTintList = accentChipBg
+        btnRamDetailFlush?.setTextColor(tokens.accentInk)
+        btnRamDetailClose?.backgroundTintList = idleChipBg
+        btnRamDetailClose?.setTextColor(tokens.textPrimary)
+
+        sessionWarningBanner?.background = GradientDrawable().apply {
+            setColor(tokens.surfaceElevated)
+            setStroke(stroke1, tokens.danger)
+        }
+        tvSessionWarningText?.setTextColor(tokens.textPrimary)
+        btnBannerRelogin?.backgroundTintList = accentChipBg
+        btnBannerRelogin?.setTextColor(tokens.accentInk)
+
+        clipboardSuggestBanner?.background = GradientDrawable().apply {
+            setColor(tokens.surfaceElevated)
+            setStroke(stroke1, tokens.border)
+        }
+        tvClipSuggestText?.setTextColor(tokens.textPrimary)
+        btnClipPasteNow?.backgroundTintList = accentChipBg
+        btnClipPasteNow?.setTextColor(tokens.accentInk)
+        btnClipDismiss?.imageTintList = secondaryTint
+
         landscapeSideColumn?.setBackgroundColor(tokens.surface)
         landscapeDrawerPane?.setBackgroundColor(tokens.surface)
         tvLandDrawerHeader?.setTextColor(tokens.textMuted)
+        btnLandSwapSide?.backgroundTintList = idleChipBg
+        btnLandSwapSide?.setTextColor(tokens.textPrimary)
+        btnLandOpenCustomize?.backgroundTintList = accentChipBg
+        btnLandOpenCustomize?.setTextColor(tokens.accentInk)
+        landscapeFloatingActions?.background = GradientDrawable().apply {
+            setColor(
+                android.graphics.Color.argb(
+                    242,
+                    android.graphics.Color.red(tokens.surface),
+                    android.graphics.Color.green(tokens.surface),
+                    android.graphics.Color.blue(tokens.surface)
+                )
+            )
+            cornerRadius = chipRadPx
+            setStroke(stroke1, tokens.border)
+        }
+        btnLandShowSide?.imageTintList = primaryTint
+        btnLandCloseFloat?.imageTintList = primaryTint
+
         landscapeRail?.applyTheme(tokens, arch)
         dismissTarget?.applyTheme(tokens)
         channelTabScroll?.setBackgroundColor(tokens.surface)
@@ -2049,18 +2136,31 @@ class BubbleOverlayService : Service(),
     ) {
         // Hard Layer-2 Kotlin filter: drop all non-DM, non-pinned server messages when enabled!
         if (AppPrefs.notifyOnlyDmAndPinned && source != "test") {
-            val allowed = PinnedChannelStore.isDmOrPinned(
-                channelId = channelId.ifBlank {
-                    Regex("^/channels/(?:@me|\\d+)/(\\d+)").find(path)?.groupValues?.getOrNull(1)
-                },
-                guildId = guildId.ifBlank {
+            val isUnverifiedWebNotif = (source == "web_notification" && channelId.isBlank())
+            val resolvedChannelId = if (isUnverifiedWebNotif) {
+                ""
+            } else {
+                channelId.ifBlank {
+                    Regex("^/channels/(?:@me|\\d+)/(\\d+)").find(path)?.groupValues?.getOrNull(1).orEmpty()
+                }
+            }
+            val resolvedGuildId = if (isUnverifiedWebNotif) {
+                // Never infer DM ("@me") from a stale location.pathname on web_notification!
+                if (isDm) "@me" else "server"
+            } else {
+                guildId.ifBlank {
                     when {
                         path.startsWith("/channels/@me") -> "@me"
                         path.startsWith("/channels/") -> path.removePrefix("/channels/").substringBefore("/")
                         else -> if (isDm) "@me" else "server"
                     }
-                },
-                path = path,
+                }
+            }
+            val safePath = if (isUnverifiedWebNotif) "" else path
+            val allowed = PinnedChannelStore.isDmOrPinned(
+                channelId = resolvedChannelId.ifBlank { null },
+                guildId = resolvedGuildId,
+                path = safePath,
                 isDmFlag = isDm || isPinned
             )
             if (!allowed) return

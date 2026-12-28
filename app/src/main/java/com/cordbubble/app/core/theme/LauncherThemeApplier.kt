@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.view.WindowCompat
 import com.cordbubble.app.R
@@ -115,6 +116,10 @@ object LauncherThemeApplier {
                     view.elevation = 0f
                     view.background = roundedRect(tokens.surface, tokens.border, cardRad, strokePx)
                 }
+                "fc_accent_card" -> {
+                    view.elevation = 0f
+                    view.background = roundedRect(tokens.surface, tokens.accent, cardRad, maxOf(1, strokePx))
+                }
                 "fc_elevated" -> {
                     view.elevation = 0f
                     view.background = roundedRect(tokens.surfaceElevated, tokens.border, chipRad, strokePx)
@@ -177,6 +182,13 @@ object LauncherThemeApplier {
                 view.thumbTintList = ColorStateList.valueOf(tokens.accent)
                 view.trackActiveTintList = ColorStateList.valueOf(tokens.accent)
                 view.trackInactiveTintList = ColorStateList.valueOf(tokens.border)
+                return
+            }
+
+            is ProgressBar -> {
+                view.progressTintList = ColorStateList.valueOf(tokens.accent)
+                view.indeterminateTintList = ColorStateList.valueOf(tokens.accent)
+                view.progressBackgroundTintList = ColorStateList.valueOf(tokens.border)
                 return
             }
 

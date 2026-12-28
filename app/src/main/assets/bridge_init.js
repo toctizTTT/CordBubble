@@ -263,23 +263,72 @@
                 try { self.onshow(new Event("show")); } catch (_e) {}
             }
             var cleanSender = cleanTitleForTab(self.title);
+            var rawT = String(self.title || "");
             var cfg = window.__FLOATCORD_BOOT_CONFIG__ || window.__CORDBUBBLE_BOOT_CONFIG__ || {};
-            if (cfg.notifyOnlyDmAndPinned !== false) {
-                // If Notification title looks like "(#channel, Server Name)" reject unless pinned name matches
-                var rawT = String(self.title || "");
-                var looksLikeServer = /\(#[^,]+,/.test(rawT);
-                if (looksLikeServer) {
-                    var names = Array.isArray(cfg.pinnedChannelNames) ? cfg.pinnedChannelNames : [];
-                    var matchedPin = false;
-                    for (var ni = 0; ni < names.length; ni++) {
-                        if (names[ni] && rawT.toLowerCase().indexOf(String(names[ni]).toLowerCase()) >= 0) {
-                            matchedPin = true;
-                            break;
-                        }
-                    }
-                    if (!matchedPin) return;
+            var fluxReady = !!(window.__FloatCordCore && typeof window.__FloatCordCore.isFluxReady === "function" && window.__FloatCordCore.isFluxReady());
+
+            // Extract real channel/guild metadata ONLY from Notification options (never trust stale location.pathname!)
+            var extractedChannelId = "";
+            var extractedGuildId = "";
+            var extractedPath = "";
+            var data = self.data || {};
+            if (data && typeof data === "object") {
+                extractedChannelId = String(data.channel_id || data.channelId || (data.channel && data.channel.id) || "");
+                extractedGuildId = String(data.guild_id || data.guildId || (data.channel && data.channel.guild_id) || "");
+                if (typeof data.path === "string" && data.path.indexOf("/channels/") === 0) {
+                    extractedPath = data.path;
                 }
             }
+            if (!extractedChannelId && self.tag) {
+                var tagPathMatch = String(self.tag).match(/\/channels\/(@me|\d+)\/(\d+)/);
+                if (tagPathMatch) {
+                    extractedGuildId = extractedGuildId || tagPathMatch[1];
+                    extractedChannelId = tagPathMatch[2];
+                    extractedPath = extractedPath || tagPathMatch[0];
+                } else {
+                    var tagChMatch = String(self.tag).match(/channel[:_-](\d{15,22})/i);
+                    if (tagChMatch) extractedChannelId = tagChMatch[1];
+                }
+            }
+            if (!extractedPath && extractedChannelId) {
+                extractedPath = "/channels/" + (extractedGuildId || "@me") + "/" + extractedChannelId;
+            }
+
+            // Strict parenthetical server/thread/stage/event check: "(Channel or Thread, Server Name)"
+            var parenMatch = rawT.match(/\(([^(),]+)\s*,\s*([^()]+)\)/);
+            var looksLikeServer = !!parenMatch;
+            var matchedPin = false;
+            if (extractedChannelId && Array.isArray(cfg.pinnedChannelIds)) {
+                for (var pi = 0; pi < cfg.pinnedChannelIds.length; pi++) {
+                    if (String(cfg.pinnedChannelIds[pi]) === extractedChannelId) {
+                        matchedPin = true;
+                        break;
+                    }
+                }
+            }
+            if (!matchedPin && parenMatch && Array.isArray(cfg.pinnedChannelNames)) {
+                var chToken = String(parenMatch[1] || "").replace(/^#/, "").trim().toLowerCase();
+                for (var ni = 0; ni < cfg.pinnedChannelNames.length; ni++) {
+                    var pn = String(cfg.pinnedChannelNames[ni] || "").replace(/^#/, "").trim().toLowerCase();
+                    if (pn && chToken === pn) {
+                        matchedPin = true;
+                        break;
+                    }
+                }
+            }
+
+            if (cfg.notifyOnlyDmAndPinned !== false) {
+                if (looksLikeServer && !matchedPin) return;
+                // When FluxDispatcher is healthy and notification carries no channelId/pin proof, drop so unverified server alerts never leak via stale DM path
+                if (fluxReady && !extractedChannelId && !matchedPin) return;
+                if (extractedGuildId && extractedGuildId !== "@me" && !matchedPin) return;
+            }
+
+            var outPath = extractedPath || "";
+            var isDmOut = extractedChannelId
+                ? (extractedGuildId === "@me" || extractedPath.indexOf("/channels/@me") === 0)
+                : (!fluxReady && !looksLikeServer);
+
             window.__cbNoteRealMsgNotif();
             postToNative({
                 type: "incoming_message_notification",
@@ -291,7 +340,11 @@
                 content: self.body,
                 icon: self.icon,
                 tag: self.tag,
-                path: location.pathname || ""
+                channelId: extractedChannelId,
+                guildId: extractedGuildId,
+                path: outPath,
+                isDm: isDmOut,
+                isPinned: matchedPin
             });
         }, 0);
     }

@@ -449,4 +449,14 @@
     <string name="plugins_banner_safe_mode">Đang tạm dừng — Chế độ an toàn đang bật.</string>
     <string name="btn_disable_safe_reload">Tắt chế độ an toàn</string>
     <string name="btn_reload_discord_now">Nạp lại trang Discord</string>
+    <string name="dialog_script_warn_title">Cảnh báo bảo mật UserScript</string>
+    <string name="dialog_script_warn_desc">Gói giao diện này có chứa mã JavaScript (userScript) sẽ chạy trực tiếp bên trong trang Discord đang đăng nhập. Chỉ cho phép nếu bạn tự viết hoặc tin tưởng tuyệt đối nguồn tệp.</string>
+    <string name="btn_theme_only_skip_script">Chỉ dùng giao diện, bỏ qua Script</string>
+    <string name="btn_allow_run_script">Cho phép chạy Script này</string>
+    <string name="msg_theme_script_skipped">Đã áp dụng giao diện an toàn và bỏ qua UserScript.</string>
+    <string name="msg_theme_script_allowed">Đã cho phép và chạy UserScript (tự hoàn tác sau 10 giây nếu chưa giữ lại).</string>
+    <string name="dialog_export_script_title">Xuất tệp giao diện .fctheme.json</string>
+    <string name="dialog_export_script_desc">Bạn đang có mã UserScript trong Xưởng Code. Bạn có muốn đính kèm đoạn mã này vào tệp xuất không?</string>
+    <string name="btn_export_theme_safe">Chỉ xuất giao diện</string>
+    <string name="btn_export_include_script">Đính kèm cả UserScript</string>
 </resources>

@@ -468,7 +468,11 @@ class DiscordWebEngine(
                             authorName = PinnedChannelStore.cleanTitle(obj.optString("title", "Discord")),
                             content = obj.optString("body", ""),
                             path = obj.optString("path", ""),
-                            isMention = obj.optBoolean("mentioned", false)
+                            isMention = obj.optBoolean("mentioned", false),
+                            channelId = obj.optString("channelId", ""),
+                            guildId = obj.optString("guildId", ""),
+                            isDm = obj.optBoolean("isDm", false),
+                            isPinned = obj.optBoolean("isPinned", false)
                         )
                     }
                     "flux_unread" -> {

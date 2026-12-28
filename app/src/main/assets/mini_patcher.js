@@ -685,7 +685,9 @@
     var slots = Object.create(null);
     var domSubscribers = [];
     var masterObserver = null;
+    var masterObservedNode = null;
     var observerTimer = null;
+    var spaTimers = [];
     var isFrozen = false;
 
     function registerSlot(slotName, id, renderFn) {
@@ -979,21 +981,142 @@
         domSubscribers = domSubscribers.filter(function (s) { return s.id !== id; });
     }
 
+    function isFcInjectedNode(n) {
+        if (!n || n.nodeType !== 1) return false;
+        var id = String(n.id || "");
+        if (id === "fc-native-send-btn" || id.indexOf("fc-layer-") === 0) return true;
+        var cls = String(n.className || "");
+        if (cls.indexOf("fc-overlay-close-btn") >= 0 ||
+            cls.indexOf("cb-tr-wrap") >= 0 ||
+            cls.indexOf("cb-tr-row") >= 0 ||
+            cls.indexOf("cb-voice-bar") >= 0 ||
+            cls.indexOf("cb-code-copy") >= 0 ||
+            cls.indexOf("cb-created-tag") >= 0 ||
+            cls.indexOf("cb-slot-scroll-btn") >= 0) {
+            return true;
+        }
+        if (n.getAttribute && n.getAttribute("data-cb-slot")) return true;
+        return false;
+    }
+
+    function isInsideIgnoredZone(el) {
+        var cur = el;
+        var depth = 0;
+        while (cur && cur.nodeType === 1 && depth < 16) {
+            if (isFcInjectedNode(cur)) return true;
+            if (cur.getAttribute && cur.getAttribute("role") === "textbox") return true;
+            var cls = String(cur.className || "");
+            if (cls.indexOf("typing_") >= 0) return true;
+            cur = cur.parentNode;
+            depth += 1;
+        }
+        return false;
+    }
+
+    function isRelevantMutationList(mutations) {
+        if (!mutations || !mutations.length) return true;
+        for (var i = 0; i < mutations.length; i++) {
+            var m = mutations[i];
+            if (!m) continue;
+            if (isInsideIgnoredZone(m.target)) continue;
+            var added = m.addedNodes;
+            var removed = m.removedNodes;
+            var hasAdded = added && added.length > 0;
+            var hasRemoved = removed && removed.length > 0;
+            if (!hasAdded && !hasRemoved) return true;
+            var k;
+            if (hasAdded) {
+                for (k = 0; k < added.length; k++) {
+                    if (!isFcInjectedNode(added[k])) return true;
+                }
+            }
+            if (hasRemoved) {
+                for (k = 0; k < removed.length; k++) {
+                    if (!isFcInjectedNode(removed[k])) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     function ensureMasterObserver() {
-        if (masterObserver || bootConfig.safeMode || isFrozen || !document.body) return;
-        masterObserver = new MutationObserver(function () {
-            if (!isFrozen && !bootConfig.safeMode) scheduleDomPass();
+        if (bootConfig.safeMode || isFrozen || !document.body) return;
+        var desired = document.getElementById("app-mount") || document.body;
+        if (masterObserver) {
+            var stillConnected = !!(masterObservedNode && masterObservedNode.isConnected !== false);
+            var canUpgradeFromBody = (masterObservedNode === document.body && desired !== document.body);
+            if (stillConnected && !canUpgradeFromBody && masterObservedNode === desired) {
+                return;
+            }
+            try { masterObserver.disconnect(); } catch (_e) {}
+            masterObserver = null;
+            masterObservedNode = null;
+        }
+        masterObserver = new MutationObserver(function (mutations) {
+            if (isFrozen || bootConfig.safeMode) return;
+            if (!isRelevantMutationList(mutations)) return;
+            scheduleDomPass();
         });
-        // Scoped to chat root when available; falls back to shallow document.body watch
-        var rootTarget = queryFirst("messagesWrapper") || queryFirst("chatRoot") || document.body;
-        masterObserver.observe(rootTarget, { childList: true, subtree: rootTarget !== document.body });
+        masterObservedNode = desired;
+        masterObserver.observe(desired, { childList: true, subtree: true });
+    }
+
+    function onSpaNavigation() {
+        if (bootConfig.safeMode || isFrozen) return;
+        ensureMasterObserver();
+        for (var i = 0; i < spaTimers.length; i++) clearTimeout(spaTimers[i]);
+        spaTimers = [
+            setTimeout(function () {
+                if (!isFrozen && !bootConfig.safeMode) {
+                    ensureMasterObserver();
+                    scheduleDomPass();
+                }
+            }, 60),
+            setTimeout(function () {
+                if (!isFrozen && !bootConfig.safeMode) {
+                    ensureMasterObserver();
+                    scheduleDomPass();
+                }
+            }, 320)
+        ];
+    }
+
+    function installSpaNavigationHooks() {
+        if (window.__fcHistoryHooked) return;
+        window.__fcHistoryHooked = true;
+        try {
+            if (window.history && typeof window.history.pushState === "function") {
+                var origPush = window.history.pushState;
+                window.history.pushState = function () {
+                    var res = origPush.apply(this, arguments);
+                    try { onSpaNavigation(); } catch (_e) {}
+                    return res;
+                };
+            }
+            if (window.history && typeof window.history.replaceState === "function") {
+                var origReplace = window.history.replaceState;
+                window.history.replaceState = function () {
+                    var res = origReplace.apply(this, arguments);
+                    try { onSpaNavigation(); } catch (_e) {}
+                    return res;
+                };
+            }
+        } catch (_e) {}
+        try {
+            if (typeof window.addEventListener === "function") {
+                window.addEventListener("popstate", onSpaNavigation);
+            }
+        } catch (_e) {}
     }
 
     function setFrozen(frozen) {
         isFrozen = !!frozen;
         if (isFrozen) {
             if (observerTimer) { clearTimeout(observerTimer); observerTimer = null; }
+            for (var i = 0; i < spaTimers.length; i++) clearTimeout(spaTimers[i]);
+            spaTimers = [];
             if (masterObserver) { masterObserver.disconnect(); masterObserver = null; }
+            masterObservedNode = null;
         } else if (!bootConfig.safeMode && document.body) {
             ensureMasterObserver();
             scheduleDomPass();
@@ -1674,6 +1797,7 @@
     var activeDispatcherRef = null;
     var onFluxMsg = null;
     var onFluxAck = null;
+    var onFluxChannelSelect = null;
     var fluxRetryTimers = [];
 
     registerPlugin({
@@ -1806,8 +1930,13 @@
                     } catch (_e) {}
                 };
 
+                onFluxChannelSelect = function () {
+                    onSpaNavigation();
+                };
+
                 dispatcher.subscribe("MESSAGE_CREATE", onFluxMsg);
                 dispatcher.subscribe("MESSAGE_ACK", onFluxAck);
+                dispatcher.subscribe("CHANNEL_SELECT", onFluxChannelSelect);
                 activeDispatcherRef = dispatcher;
                 fluxSubscribed = true;
                 ctx.setStat("ACTIVE", eventsSeen, "Đã gắn FluxDispatcher (lọc DM & kênh ghim)");
@@ -1822,12 +1951,14 @@
                 try {
                     if (onFluxMsg) activeDispatcherRef.unsubscribe("MESSAGE_CREATE", onFluxMsg);
                     if (onFluxAck) activeDispatcherRef.unsubscribe("MESSAGE_ACK", onFluxAck);
+                    if (onFluxChannelSelect) activeDispatcherRef.unsubscribe("CHANNEL_SELECT", onFluxChannelSelect);
                 } catch (_e) {}
             }
             fluxSubscribed = false;
             activeDispatcherRef = null;
             onFluxMsg = null;
             onFluxAck = null;
+            onFluxChannelSelect = null;
         }
     });
 
@@ -2085,6 +2216,10 @@
         },
         setOrientation: setOrientation,
         setBubbleCollapsed: function (c) { isBubbleCollapsed = !!c; },
+        isBubbleCollapsed: function () { return !!isBubbleCollapsed; },
+        isFluxReady: function () { return !!fluxSubscribed; },
+        isAllowedDmOrPinned: isAllowedDmOrPinned,
+        onChannelSelect: onSpaNavigation,
         dismissActiveOverlay: dismissActiveOverlay,
         triggerSend: triggerComposerSend,
         __booted: false,
@@ -2161,6 +2296,7 @@
         var now = (window.performance && performance.now) ? performance.now() : Date.now();
         diagnostics.bootTimeMs = Math.max(0, Math.round(now - BOOT_START_MS));
         if (!bootConfig.safeMode) {
+            installSpaNavigationHooks();
             ensureMasterObserver();
             scheduleDomPass();
         }

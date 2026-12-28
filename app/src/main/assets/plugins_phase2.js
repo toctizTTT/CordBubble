@@ -1093,8 +1093,23 @@
         }
     });
 
-    // 17. KeywordHighlighter
+    // 17. KeywordHighlighter (DOM highlight ONLY in addDomPass; alerts fire strictly on real-time new messages!)
     var seenKeywordIds = Object.create(null);
+    var kwSeededPath = "";
+    var kwSeededIds = Object.create(null);
+    var kwDispatcher = null;
+    var kwFluxHandler = null;
+    var kwRetryTimers = [];
+
+    function noteKeywordId(id) {
+        if (!id) return false;
+        if (seenKeywordIds[id]) return false;
+        seenKeywordIds[id] = true;
+        var keys = Object.keys(seenKeywordIds);
+        if (keys.length > 120) delete seenKeywordIds[keys[0]];
+        return true;
+    }
+
     core.registerPlugin({
         id: "KeywordHighlighter",
         name: "Tô sáng và báo từ khóa riêng",
@@ -1103,26 +1118,137 @@
         defaultEnabled: true,
         styles: ".cb-kw-hit{border-left:3px solid #E31B1B !important;background:rgba(227,27,27,0.12) !important;padding-left:6px !important;}",
         onMount: function (ctx) {
+            kwSeededPath = "";
+            kwSeededIds = Object.create(null);
+
+            var retryDelays = [1000, 2000, 4000, 8000];
+            var attemptIdx = 0;
+            function attachKwFlux() {
+                if (kwDispatcher) return;
+                var dispatcher = ctx.findStore("FluxDispatcher");
+                var userStore = ctx.findStore("UserStore");
+                var channelStore = ctx.findStore("ChannelStore");
+                if (!dispatcher || typeof dispatcher.subscribe !== "function") {
+                    if (attemptIdx < retryDelays.length) {
+                        kwRetryTimers.push(setTimeout(attachKwFlux, retryDelays[attemptIdx++]));
+                    }
+                    return;
+                }
+                kwFluxHandler = function (ev) {
+                    try {
+                        var msg = ev && ev.message;
+                        if (!msg) return;
+                        var kws = parseCsv(getSettings().keywords);
+                        if (!kws.length) return;
+                        var content = String(msg.content || "");
+                        var contentLow = content.toLowerCase();
+                        if (!contentLow || !kws.some(function (k) { return contentLow.indexOf(k) >= 0; })) return;
+                        var me = (userStore && userStore.getCurrentUser) ? userStore.getCurrentUser() : null;
+                        if (me && msg.author && String(msg.author.id) === String(me.id)) return;
+                        var chId = String(msg.channel_id || (ev && ev.channelId) || "");
+                        if (!chId) return;
+                        var ch = (channelStore && channelStore.getChannel) ? channelStore.getChannel(chId) : null;
+                        var guildId = String((ev && ev.guildId) || msg.guild_id || (ch && ch.guild_id) || "");
+                        var pathStr = "/channels/" + (guildId || "@me") + "/" + chId;
+                        var check = (typeof core.isAllowedDmOrPinned === "function")
+                            ? core.isAllowedDmOrPinned(chId, guildId, ch, pathStr)
+                            : { isDm: (!guildId || guildId === "@me"), isPinned: false, allowed: true };
+                        if (!check.allowed) return;
+                        var collapsed = (typeof core.isBubbleCollapsed === "function") ? core.isBubbleCollapsed() : true;
+                        var curPathMatch = String(location.pathname || "").match(/^\/channels\/(?:@me|\d+)\/(\d+)/);
+                        var viewingThisChannel = !!(curPathMatch && curPathMatch[1] === chId);
+                        if (!collapsed && viewingThisChannel) return;
+                        var msgId = String(msg.id || "");
+                        if (msgId && !noteKeywordId(msgId)) return;
+                        var sender = (msg.author && (msg.author.global_name || msg.author.username)) || (ch && ch.name) || "Từ khóa";
+                        var avatarUrl = (msg.author && msg.author.id && msg.author.avatar)
+                            ? ("https://cdn.discordapp.com/avatars/" + msg.author.id + "/" + msg.author.avatar + ".png?size=64")
+                            : "";
+                        if (window.__cbNoteRealMsgNotif) window.__cbNoteRealMsgNotif();
+                        post({
+                            type: "incoming_message_notification",
+                            source: "keyword",
+                            channelId: chId,
+                            guildId: guildId || "@me",
+                            channelName: (ch && ch.name) ? String(ch.name) : "",
+                            messageId: msgId,
+                            authorName: sender,
+                            avatarUrl: avatarUrl,
+                            content: content.slice(0, 180),
+                            path: pathStr,
+                            isDm: check.isDm,
+                            isPinned: check.isPinned,
+                            isMention: true
+                        });
+                        ctx.bumpHit("Báo từ khóa mới");
+                    } catch (_e) {}
+                };
+                dispatcher.subscribe("MESSAGE_CREATE", kwFluxHandler);
+                kwDispatcher = dispatcher;
+            }
+            attachKwFlux();
+
             ctx.addDomPass(function () {
                 var kws = parseCsv(getSettings().keywords);
+                var items = ctx.queryAll("messageItem");
+                var curPath = String(location.pathname || "");
+                if (curPath !== kwSeededPath) {
+                    kwSeededPath = curPath;
+                    kwSeededIds = Object.create(null);
+                    for (var s = 0; s < items.length; s++) {
+                        var sm = getMessageMeta(items[s]);
+                        if (sm.messageId) kwSeededIds[sm.messageId] = true;
+                    }
+                }
                 if (!kws.length) {
+                    for (var c = 0; c < items.length; c++) items[c].classList.remove("cb-kw-hit");
                     ctx.setStat("WAITING", 0, "Chưa đặt từ khóa nào");
                     return;
                 }
-                var items = ctx.queryAll("messageItem");
                 var hits = 0;
                 for (var i = 0; i < items.length; i++) {
                     var el = items[i];
                     var txt = getMessageText(el).toLowerCase();
-                    if (!txt) continue;
-                    var hit = kws.some(function (k) { return txt.indexOf(k) >= 0; });
+                    var hit = !!txt && kws.some(function (k) { return txt.indexOf(k) >= 0; });
                     if (hit) {
                         hits += 1;
                         el.classList.add("cb-kw-hit");
-                        var meta = getMessageMeta(el);
-                        if (meta.messageId && !seenKeywordIds[meta.messageId]) {
-                            seenKeywordIds[meta.messageId] = true;
-                            post({ type: "flux_message", channelId: meta.channelId, path: location.pathname, title: meta.author || "Từ khóa", body: getMessageText(el).slice(0, 140), unread: 1, mentioned: true });
+                    } else {
+                        el.classList.remove("cb-kw-hit");
+                    }
+                }
+                // DOM-tail fallback ONLY when FluxDispatcher is unavailable and bubble is collapsed
+                var collapsed = (typeof core.isBubbleCollapsed === "function") ? core.isBubbleCollapsed() : false;
+                if (!kwDispatcher && collapsed && items.length > 0) {
+                    var lastEl = items[items.length - 1];
+                    var lastMeta = getMessageMeta(lastEl);
+                    var lastTxt = getMessageText(lastEl);
+                    if (lastMeta.messageId && !kwSeededIds[lastMeta.messageId]) {
+                        kwSeededIds[lastMeta.messageId] = true;
+                        var isSelf = lastEl.getAttribute("data-cb-self") === "true";
+                        var lLow = lastTxt.toLowerCase();
+                        if (!isSelf && lLow && kws.some(function (k) { return lLow.indexOf(k) >= 0; }) && noteKeywordId(lastMeta.messageId)) {
+                            var gm = curPath.match(/^\/channels\/(@me|\d+)\/(\d+)/);
+                            var gId = gm ? gm[1] : "@me";
+                            var chIdFb = lastMeta.channelId || (gm ? gm[2] : "");
+                            var chkFb = (typeof core.isAllowedDmOrPinned === "function")
+                                ? core.isAllowedDmOrPinned(chIdFb, gId, null, curPath)
+                                : { isDm: gId === "@me", isPinned: false, allowed: true };
+                            if (chkFb.allowed) {
+                                post({
+                                    type: "incoming_message_notification",
+                                    source: "keyword",
+                                    channelId: chIdFb,
+                                    guildId: gId,
+                                    messageId: lastMeta.messageId,
+                                    authorName: lastMeta.author || "Từ khóa",
+                                    content: lastTxt.slice(0, 180),
+                                    path: curPath,
+                                    isDm: chkFb.isDm,
+                                    isPinned: chkFb.isPinned,
+                                    isMention: true
+                                });
+                            }
                         }
                     }
                 }
@@ -1130,6 +1256,13 @@
             });
         },
         onUnmount: function () {
+            for (var ti = 0; ti < kwRetryTimers.length; ti++) clearTimeout(kwRetryTimers[ti]);
+            kwRetryTimers = [];
+            if (kwDispatcher && kwFluxHandler) {
+                try { kwDispatcher.unsubscribe("MESSAGE_CREATE", kwFluxHandler); } catch (_e) {}
+            }
+            kwDispatcher = null;
+            kwFluxHandler = null;
             var hs = document.querySelectorAll(".cb-kw-hit");
             for (var i = 0; i < hs.length; i++) hs[i].classList.remove("cb-kw-hit");
         }

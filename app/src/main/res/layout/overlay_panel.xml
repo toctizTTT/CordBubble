@@ -161,6 +161,7 @@
         </LinearLayout>
 
         <View
+            android:id="@+id/panelHeaderDivider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="@color/border_subtle" />
@@ -287,6 +288,7 @@
             android:visibility="gone">
 
             <TextView
+                android:id="@+id/tvSessionWarningText"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -323,6 +325,7 @@
             android:visibility="gone">
 
             <TextView
+                android:id="@+id/tvClipSuggestText"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
