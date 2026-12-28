@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object PatchRulesRepository {
 
     private const val REMOTE_RULES_URL =
-        "https://raw.githubusercontent.com/toctizTTT/CordBubble/main/patches/rules.json"
+        "https://raw.githubusercontent.com/toctizTTT/floatcord/main/patches/rules.json"
     private const val ASSET_RULES_FILE = "default_rules.json"
     private const val CONNECT_TIMEOUT_MS = 7_000
     private const val READ_TIMEOUT_MS = 7_000

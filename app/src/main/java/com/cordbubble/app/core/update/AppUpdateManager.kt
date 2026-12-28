@@ -35,7 +35,7 @@ object AppUpdateManager {
     const val EXTRA_AUTO_PROMPT_UPDATE = "extra_auto_prompt_update"
 
     private const val RELEASES_LATEST_API =
-        "https://api.github.com/repos/toctizTTT/CordBubble/releases/latest"
+        "https://api.github.com/repos/toctizTTT/floatcord/releases/latest"
     private const val USER_AGENT = "FloatCord-Android"
     private const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
     private const val CONNECT_TIMEOUT_MS = 8_000
