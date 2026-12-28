@@ -110,13 +110,13 @@ object CoreBridgeHelper {
         if (!allowed) return false
 
         val cleanName = (suggestedName.orEmpty().ifBlank {
-            uri.lastPathSegment.orEmpty().ifBlank { "cordbubble_${System.currentTimeMillis()}" }
+            uri.lastPathSegment.orEmpty().ifBlank { "floatcord_${System.currentTimeMillis()}" }
         }).replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
 
         return try {
             val req = DownloadManager.Request(uri)
                 .setTitle(cleanName)
-                .setDescription("CordBubble")
+                .setDescription("FloatCord")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, cleanName)
                 .setAllowedOverMetered(true)
@@ -221,6 +221,11 @@ object CoreBridgeHelper {
         }
     }
 
+    data class BackupRestoreResult(
+        val ok: Boolean,
+        val pendingUserScript: String? = null
+    )
+
     fun buildFullBackupJson(): String {
         val pluginsObj = JSONObject()
         AppPrefs.getEnabledPluginsMap().forEach { (k, v) -> pluginsObj.put(k, v) }
@@ -235,20 +240,29 @@ object CoreBridgeHelper {
                 put("order", ch.order)
             })
         }
+        val themeState = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
         return JSONObject().apply {
-            put("backupVersion", 1)
+            put("backupVersion", 2)
             put("exportedAt", System.currentTimeMillis())
             put("styleConfig", JSONObject(AppPrefs.styleConfig.toJson()))
             put("discordUiConfig", JSONObject(AppPrefs.discordUiConfig.toJson()))
+            put("themeState", JSONObject(themeState.toJson()))
             put("enabledPlugins", pluginsObj)
             put("pluginSettings", AppPrefs.getPluginSettingsObject())
             put("quickCss", AppPrefs.quickCssText)
+            if (AppPrefs.userScriptText.isNotBlank()) {
+                put("userScript", AppPrefs.userScriptText)
+            }
             put("pinnedChannels", pinnedArr)
             put("tabBarMode", AppPrefs.tabBarMode.key)
             put("ramMode", AppPrefs.ramMode.key)
             put("isDesktopMode", AppPrefs.isDesktopMode)
             put("isCompactCssEnabled", AppPrefs.isCompactCssEnabled)
             put("isDndTitleBadgeEnabled", AppPrefs.isDndTitleBadgeEnabled)
+            put("notifyOnlyDmAndPinned", AppPrefs.notifyOnlyDmAndPinned)
+            put("showRamChipOnPanel", AppPrefs.showRamChipOnPanel)
+            put("hibernateMinutes", AppPrefs.hibernateMinutes)
+            put("autoHibernateOnLowMemory", AppPrefs.autoHibernateOnLowMemory)
             put("isMessagePreviewEnabled", AppPrefs.isMessagePreviewEnabled)
             put("messagePreviewDurationMs", AppPrefs.messagePreviewDurationMs)
             put("messagePreviewMaxLines", AppPrefs.messagePreviewMaxLines)
@@ -259,10 +273,16 @@ object CoreBridgeHelper {
         }.toString(2)
     }
 
-    fun restoreFullBackupJson(rawJson: String): Boolean {
+    fun restoreFullBackupJson(rawJson: String): Boolean =
+        restoreFullBackupJsonWithScriptCheck(rawJson, allowUserScript = false).ok
+
+    fun restoreFullBackupJsonWithScriptCheck(
+        rawJson: String,
+        allowUserScript: Boolean = false
+    ): BackupRestoreResult {
         return try {
             val root = JSONObject(rawJson)
-            if (!root.has("backupVersion")) return false
+            if (!root.has("backupVersion")) return BackupRestoreResult(false)
             root.optJSONObject("styleConfig")?.let {
                 AppPrefs.styleConfig = BubbleStyleConfig.fromJson(it.toString()).copy(
                     customAvatarPath = AppPrefs.styleConfig.customAvatarPath
@@ -281,7 +301,29 @@ object CoreBridgeHelper {
             root.optJSONObject("pluginSettings")?.let {
                 AppPrefs.pluginSettingsJson = it.toString()
             }
+            root.optJSONObject("themeState")?.let { tsObj ->
+                var restored = com.cordbubble.app.core.theme.FloatCordThemeState.fromJsonSafe(tsObj.toString())
+                val filesDir = AppPrefs.appFilesDir()
+                val hasCustomFont = com.cordbubble.app.core.theme.FontEngine.hasCustomFont(filesDir)
+                val hasChatWall = com.cordbubble.app.core.theme.WallpaperEngine.getChatWallpaperFile(filesDir) != null
+                if (restored.font.family == "custom" && !hasCustomFont) {
+                    restored = restored.copy(font = restored.font.copy(family = "system"))
+                }
+                if (!hasChatWall) {
+                    AppPrefs.setPluginEnabled("CustomChatWallpaper", false)
+                }
+                com.cordbubble.app.core.theme.FloatCordThemeState.saveCurrent(restored)
+            }
             if (root.has("quickCss")) AppPrefs.quickCssText = root.optString("quickCss", "")
+            val rawScript = if (root.has("userScript")) root.optString("userScript", "").trim() else ""
+            val quarantined = if (rawScript.isNotEmpty() && !allowUserScript) {
+                rawScript
+            } else {
+                if (allowUserScript && root.has("userScript")) {
+                    AppPrefs.userScriptText = rawScript
+                }
+                null
+            }
             root.optJSONArray("pinnedChannels")?.let { arr ->
                 val list = mutableListOf<PinnedChannel>()
                 for (i in 0 until arr.length()) {
@@ -307,6 +349,10 @@ object CoreBridgeHelper {
             if (root.has("isDesktopMode")) AppPrefs.isDesktopMode = root.optBoolean("isDesktopMode", false)
             if (root.has("isCompactCssEnabled")) AppPrefs.isCompactCssEnabled = root.optBoolean("isCompactCssEnabled", true)
             if (root.has("isDndTitleBadgeEnabled")) AppPrefs.isDndTitleBadgeEnabled = root.optBoolean("isDndTitleBadgeEnabled", true)
+            if (root.has("notifyOnlyDmAndPinned")) AppPrefs.notifyOnlyDmAndPinned = root.optBoolean("notifyOnlyDmAndPinned", true)
+            if (root.has("showRamChipOnPanel")) AppPrefs.showRamChipOnPanel = root.optBoolean("showRamChipOnPanel", true)
+            if (root.has("hibernateMinutes")) AppPrefs.hibernateMinutes = root.optInt("hibernateMinutes", 0)
+            if (root.has("autoHibernateOnLowMemory")) AppPrefs.autoHibernateOnLowMemory = root.optBoolean("autoHibernateOnLowMemory", false)
             if (root.has("isMessagePreviewEnabled")) AppPrefs.isMessagePreviewEnabled = root.optBoolean("isMessagePreviewEnabled", true)
             if (root.has("messagePreviewDurationMs")) AppPrefs.messagePreviewDurationMs = root.optLong("messagePreviewDurationMs", 4000L)
             if (root.has("messagePreviewMaxLines")) AppPrefs.messagePreviewMaxLines = root.optInt("messagePreviewMaxLines", 3)
@@ -314,9 +360,9 @@ object CoreBridgeHelper {
             if (root.has("showMiniAppBadge")) AppPrefs.showMiniAppBadge = root.optBoolean("showMiniAppBadge", true)
             if (root.has("landscapePureChatOnly")) AppPrefs.landscapePureChatOnly = root.optBoolean("landscapePureChatOnly", false)
             if (root.has("landscapeSidebarOnRight")) AppPrefs.landscapeSidebarOnRight = root.optBoolean("landscapeSidebarOnRight", false)
-            true
+            BackupRestoreResult(ok = true, pendingUserScript = quarantined)
         } catch (_: Exception) {
-            false
+            BackupRestoreResult(false)
         }
     }
 }

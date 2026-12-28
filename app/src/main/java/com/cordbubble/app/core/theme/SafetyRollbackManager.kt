@@ -1,16 +1,35 @@
 package com.cordbubble.app.core.theme
 
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import com.cordbubble.app.CordBubbleApp
+import com.cordbubble.app.R
 import com.cordbubble.app.config.AppPrefs
 import org.json.JSONObject
 
 /**
  * 10-second safety rollback guard protecting users against broken .fctheme.json,
- * QuickCSS, UserScript, or extreme custom colors — including recovery across hard crashes.
+ * QuickCSS, UserScript, or extreme custom colors — with an Application-scoped timer
+ * so leaving BubbleCustomizeActivity early never leaves an orphaned deadline behind.
  */
 object SafetyRollbackManager {
 
     const val ROLLBACK_WINDOW_MS = 10_000L
+    private val appMainHandler = Handler(Looper.getMainLooper())
+    private val autoRevertRunnable = Runnable {
+        if (AppPrefs.pendingRollbackDeadlineMs > 0L) {
+            revertNow()
+            try {
+                Toast.makeText(
+                    CordBubbleApp.instance,
+                    R.string.msg_rollback_reverted,
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     fun captureSnapshot(): String {
         val pluginsObj = JSONObject()
@@ -28,6 +47,8 @@ object SafetyRollbackManager {
     fun beginPendingChange(snapshotJson: String = captureSnapshot()) {
         AppPrefs.lastSafeSnapshotJson = snapshotJson
         AppPrefs.pendingRollbackDeadlineMs = System.currentTimeMillis() + ROLLBACK_WINDOW_MS
+        appMainHandler.removeCallbacks(autoRevertRunnable)
+        appMainHandler.postDelayed(autoRevertRunnable, ROLLBACK_WINDOW_MS)
     }
 
     fun hasPendingRollback(): Boolean = AppPrefs.pendingRollbackDeadlineMs > 0L
@@ -40,11 +61,13 @@ object SafetyRollbackManager {
     }
 
     fun confirmKeep() {
+        appMainHandler.removeCallbacks(autoRevertRunnable)
         AppPrefs.pendingRollbackDeadlineMs = 0L
         AppPrefs.lastSafeSnapshotJson = null
     }
 
     fun revertNow(): Boolean {
+        appMainHandler.removeCallbacks(autoRevertRunnable)
         val raw = AppPrefs.lastSafeSnapshotJson
         AppPrefs.pendingRollbackDeadlineMs = 0L
         AppPrefs.lastSafeSnapshotJson = null

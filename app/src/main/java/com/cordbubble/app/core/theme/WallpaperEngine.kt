@@ -148,7 +148,16 @@ object WallpaperEngine {
             val srcFile = File(wallDir(filesDir), FILE_CHAT)
             if (srcFile.exists() && srcFile.length() > 0L) {
                 try {
-                    val bmp = BitmapFactory.decodeFile(srcFile.absolutePath)
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(srcFile.absolutePath, opts)
+                    var sample = 1
+                    while (max(opts.outWidth / sample, opts.outHeight / sample) > MAX_BLUR_DIM * 2) {
+                        sample *= 2
+                    }
+                    val bmp = BitmapFactory.decodeFile(
+                        srcFile.absolutePath,
+                        BitmapFactory.Options().apply { inSampleSize = sample }
+                    )
                     if (bmp != null) {
                         writeBlurredCopy(bmp, File(wallDir(filesDir), FILE_CHAT_BLUR), blurPx)
                         bmp.recycle()
@@ -247,9 +256,29 @@ object WallpaperEngine {
         }
     }
 
-    /** Fast two-pass StackBlur in pure Kotlin (runs once on background thread during save). */
+    /** Fast two-pass StackBlur in pure Kotlin (downscales >720px to cut peak heap by ~75%). */
     private fun stackBlur(sentBitmap: Bitmap, radius: Int): Bitmap {
-        val bitmap = sentBitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val maxSide = max(sentBitmap.width, sentBitmap.height)
+        val bitmap = if (maxSide > MAX_BLUR_DIM) {
+            val ratio = MAX_BLUR_DIM.toFloat() / maxSide.toFloat()
+            val scaled = Bitmap.createScaledBitmap(
+                sentBitmap,
+                (sentBitmap.width * ratio).toInt().coerceAtLeast(16),
+                (sentBitmap.height * ratio).toInt().coerceAtLeast(16),
+                true
+            )
+            if (scaled.isMutable && scaled.config == Bitmap.Config.ARGB_8888) {
+                scaled
+            } else {
+                val copy = scaled.copy(Bitmap.Config.ARGB_8888, true)
+                if (scaled !== sentBitmap) scaled.recycle()
+                copy
+            }
+        } else if (sentBitmap.isMutable && sentBitmap.config == Bitmap.Config.ARGB_8888) {
+            sentBitmap
+        } else {
+            sentBitmap.copy(Bitmap.Config.ARGB_8888, true)
+        }
         val w = bitmap.width
         val h = bitmap.height
         val pix = IntArray(w * h)

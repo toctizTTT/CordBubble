@@ -144,7 +144,10 @@ data class DiscordUiConfig(
         settingsObj.put("wallpaperDimPercent", themeState.wallpaper.chatDimPercent)
         settingsObj.put("wallpaperBlurPx", themeState.wallpaper.chatBlurPx)
         if (mergedPlugins["DynamicSystemTheme"] == true) {
+            val inkColorInt = com.cordbubble.app.core.theme.ThemeTokens.pickReadableInk(accentColorInt)
+            val inkHex = String.format("#%06X", 0xFFFFFF and inkColorInt)
             settingsObj.put("dynamicAccentHex", accentHex)
+            settingsObj.put("dynamicAccentInkHex", inkHex)
         }
 
         return JSONObject().apply {

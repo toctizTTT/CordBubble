@@ -54,7 +54,7 @@ object PatchRulesRepository {
                     requestMethod = "GET"
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
-                    setRequestProperty("User-Agent", "CordBubble-Android")
+                    setRequestProperty("User-Agent", "FloatCord-Android")
                     setRequestProperty("Accept", "application/json")
                 }
                 if (conn.responseCode !in 200..299) {

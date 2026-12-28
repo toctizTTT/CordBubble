@@ -38,6 +38,13 @@ object LauncherThemeApplier {
     private val KNOWN_SECONDARY = setOf(0xFFA1A1AA.toInt(), 0xFF9E9EA6.toInt(), 0xFFABA89F.toInt(), 0xFFB5BAC1.toInt(), 0xFFD8DEE9.toInt(), 0xFFBAC2DE.toInt(), 0xFF908CAA.toInt(), 0xFF9AA5CE.toInt(), 0xFFC8C093.toInt(), 0xFF9DA9A0.toInt(), 0xFFBDAE93.toInt(), 0xFFA2ABA7.toInt(), 0xFF44403C.toInt(), 0xFF4C4F69.toInt(), 0xFF404040.toInt())
     private val KNOWN_MUTED = setOf(0xFF8E8E93.toInt(), 0xFF71717A.toInt(), 0xFF6E6E75.toInt(), 0xFF7A776F.toInt(), 0xFF80848E.toInt(), 0xFF8F9BB3.toInt(), 0xFF9399B2.toInt(), 0xFF6E6A86.toInt(), 0xFF565F89.toInt(), 0xFF727169.toInt(), 0xFF7A8478.toInt(), 0xFF928374.toInt(), 0xFF757E7A.toInt(), 0xFF78716C.toInt(), 0xFF7C7F93.toInt(), 0xFF666666.toInt())
 
+    private const val ROLE_KEEP = 0
+    private const val ROLE_PRIMARY = 1
+    private const val ROLE_SECONDARY = 2
+    private const val ROLE_MUTED = 3
+    private const val ROLE_ACCENT = 4
+    private const val ROLE_ACCENT_INK = 5
+
     fun apply(
         activity: Activity,
         root: ViewGroup,
@@ -230,16 +237,28 @@ object LauncherThemeApplier {
 
             is TextView -> {
                 if (tagStr != "fc_keep_color") {
-                    val c = view.currentTextColor
-                    when {
-                        tagStr == "fc_text_primary" -> view.setTextColor(tokens.textPrimary)
-                        tagStr == "fc_text_secondary" -> view.setTextColor(tokens.textSecondary)
-                        tagStr == "fc_text_muted" -> view.setTextColor(tokens.textMuted)
-                        tagStr == "fc_text_accent" -> view.setTextColor(tokens.accent)
-                        tagStr == "fc_text_accent_ink" -> view.setTextColor(tokens.accentInk)
-                        c in KNOWN_PRIMARY -> view.setTextColor(tokens.textPrimary)
-                        c in KNOWN_SECONDARY -> view.setTextColor(tokens.textSecondary)
-                        c in KNOWN_MUTED -> view.setTextColor(tokens.textMuted)
+                    val role = (view.getTag(R.id.tag_fc_text_role) as? Int) ?: run {
+                        val c = view.currentTextColor
+                        val detected = when {
+                            tagStr == "fc_text_primary" -> ROLE_PRIMARY
+                            tagStr == "fc_text_secondary" -> ROLE_SECONDARY
+                            tagStr == "fc_text_muted" -> ROLE_MUTED
+                            tagStr == "fc_text_accent" -> ROLE_ACCENT
+                            tagStr == "fc_text_accent_ink" -> ROLE_ACCENT_INK
+                            c in KNOWN_PRIMARY -> ROLE_PRIMARY
+                            c in KNOWN_SECONDARY -> ROLE_SECONDARY
+                            c in KNOWN_MUTED -> ROLE_MUTED
+                            else -> ROLE_KEEP
+                        }
+                        view.setTag(R.id.tag_fc_text_role, detected)
+                        detected
+                    }
+                    when (role) {
+                        ROLE_PRIMARY -> view.setTextColor(tokens.textPrimary)
+                        ROLE_SECONDARY -> view.setTextColor(tokens.textSecondary)
+                        ROLE_MUTED -> view.setTextColor(tokens.textMuted)
+                        ROLE_ACCENT -> view.setTextColor(tokens.accent)
+                        ROLE_ACCENT_INK -> view.setTextColor(tokens.accentInk)
                     }
                 }
                 view.typeface = if (tagStr == "fc_code_editor") Typeface.MONOSPACE else tf
@@ -247,10 +266,15 @@ object LauncherThemeApplier {
             }
         }
 
-        // Convert legacy 1dp flat divider Views cleanly
+        // Convert legacy 1dp flat divider Views cleanly (remember role once across theme switches)
         if (!isRoot && view !is ViewGroup && view.layoutParams?.height in 1..4 && tagStr == null) {
-            val bg = view.background
-            if (bg is ColorDrawable && (bg.color == 0xFF262626.toInt() || bg.color == 0xFFD6D3D1.toInt())) {
+            val isDivider = (view.getTag(R.id.tag_fc_divider_role) as? Boolean) ?: run {
+                val bg = view.background
+                val detected = bg is ColorDrawable && (bg.color == 0xFF262626.toInt() || bg.color == 0xFFD6D3D1.toInt())
+                view.setTag(R.id.tag_fc_divider_role, detected)
+                detected
+            }
+            if (isDivider) {
                 view.setBackgroundColor(tokens.border)
             }
         }

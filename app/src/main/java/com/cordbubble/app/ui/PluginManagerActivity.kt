@@ -41,6 +41,8 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
     private var hasLiveStatsSnapshot: Boolean = false
     private var liveCoreBooted: Boolean = false
     private var liveBootErrors: String = ""
+    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private val backupExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -61,33 +63,113 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        try {
-            val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val ok = CoreBridgeHelper.restoreFullBackupJson(raw)
-            if (ok) {
-                CordBubbleApp.instance.notifyStyleChanged()
-                renderPluginList()
-                Toast.makeText(this, R.string.msg_backup_restored, Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, R.string.msg_backup_failed, Toast.LENGTH_SHORT).show()
+        ioExecutor.execute {
+            val raw = try {
+                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            } catch (_: Exception) {
+                ""
             }
-        } catch (_: Exception) {
-            Toast.makeText(this, R.string.msg_backup_failed, Toast.LENGTH_SHORT).show()
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (raw.isBlank()) {
+                    Toast.makeText(this, R.string.msg_backup_failed, Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val res = CoreBridgeHelper.restoreFullBackupJsonWithScriptCheck(raw, allowUserScript = false)
+                if (res.ok) {
+                    CordBubbleApp.instance.notifyStyleChanged()
+                    renderPluginList()
+                    val pending = res.pendingUserScript
+                    if (!pending.isNullOrBlank()) {
+                        showBackupScriptWarningDialog(pending)
+                    } else {
+                        Toast.makeText(this, R.string.msg_backup_restored, Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    Toast.makeText(this, R.string.msg_backup_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
+    }
+
+    private fun showBackupScriptWarningDialog(script: String) {
+        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+        val tokens = state.resolveTokens(this)
+        val pad = com.cordbubble.app.compat.OemCompatibilityHelper.dpToPx(this, 16)
+        val innerPad = com.cordbubble.app.compat.OemCompatibilityHelper.dpToPx(this, 10)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, innerPad, pad, innerPad)
+            setBackgroundColor(tokens.canvas)
+        }
+        box.addView(TextView(this).apply {
+            text = getString(R.string.dialog_script_warn_title)
+            setTextColor(tokens.danger)
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        box.addView(TextView(this).apply {
+            text = getString(R.string.dialog_script_warn_desc)
+            setTextColor(tokens.textSecondary)
+            textSize = 12.5f
+            setPadding(0, innerPad / 2, 0, innerPad)
+        })
+        val codeText = if (script.length > 4000) script.take(4000) + "\n\n..." else script
+        val codeView = TextView(this).apply {
+            text = codeText
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 11f
+            setTextColor(tokens.textPrimary)
+            setPadding(innerPad, innerPad, innerPad, innerPad)
+            background = com.cordbubble.app.core.theme.LauncherThemeApplier.roundedRect(
+                tokens.surface,
+                tokens.danger,
+                com.cordbubble.app.compat.OemCompatibilityHelper.dpToPx(this@PluginManagerActivity, state.archetype.chipRadiusDp).toFloat(),
+                com.cordbubble.app.compat.OemCompatibilityHelper.dpToPx(this@PluginManagerActivity, 1)
+            )
+        }
+        box.addView(android.widget.ScrollView(this).apply {
+            addView(codeView)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                com.cordbubble.app.compat.OemCompatibilityHelper.dpToPx(this@PluginManagerActivity, 180)
+            )
+        })
+        val dialog = AlertDialog.Builder(this)
+            .setView(box)
+            .setCancelable(false)
+            .setPositiveButton(R.string.btn_theme_only_skip_script) { _, _ ->
+                Toast.makeText(this, R.string.msg_theme_script_skipped, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.btn_allow_run_script) { _, _ ->
+                AppPrefs.userScriptText = script
+                CordBubbleApp.instance.notifyStyleChanged()
+                Toast.makeText(this, R.string.msg_theme_script_allowed, Toast.LENGTH_SHORT).show()
+            }
+            .create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(tokens.textPrimary)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(tokens.danger)
     }
 
     private val wallpaperPickerLauncher = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val saved = AppPrefs.saveChatWallpaperFromUri(this, uri)
-        if (saved != null) {
-            AppPrefs.setPluginEnabled("CustomChatWallpaper", true)
-            CordBubbleApp.instance.notifyStyleChanged()
-            renderPluginList()
-            Toast.makeText(this, R.string.msg_wallpaper_saved, Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(this, R.string.msg_avatar_error, Toast.LENGTH_SHORT).show()
+        val curBlur = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent().wallpaper.chatBlurPx
+        ioExecutor.execute {
+            val saved = AppPrefs.saveChatWallpaperFromUri(this, uri, blurPx = curBlur)
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (saved != null) {
+                    AppPrefs.setPluginEnabled("CustomChatWallpaper", true)
+                    CordBubbleApp.instance.notifyStyleChanged()
+                    renderPluginList()
+                    Toast.makeText(this, R.string.msg_wallpaper_saved, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, R.string.msg_avatar_error, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -119,7 +201,7 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
         binding.btnSyncRules.setOnClickListener { syncRulesFromServer() }
         binding.btnPluginDiagnostics.setOnClickListener { refreshLiveStatsFromWebView(showAfter = true) }
         binding.btnBackupExport.setOnClickListener {
-            backupExportLauncher.launch("CordBubble-backup.json")
+            backupExportLauncher.launch("FloatCord-backup.json")
         }
         binding.btnBackupImport.setOnClickListener {
             backupImportLauncher.launch(arrayOf("application/json", "*/*"))
@@ -501,20 +583,22 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                     .show()
             }
             "TypographyControl" -> {
+                val curTheme = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+                val hasCustomFont = com.cordbubble.app.core.theme.FontEngine.hasCustomFont(AppPrefs.appFilesDir())
                 val wrap = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(40, 24, 40, 12)
                 }
                 val etFont = EditText(this).apply {
-                    hint = "Phông chữ: system / sans / serif / mono"
-                    setText(cur.optString("fontFamily", "system"))
+                    hint = if (hasCustomFont) "Phông chữ: system / sans / serif / mono / custom" else "Phông chữ: system / sans / serif / mono"
+                    setText(curTheme.font.family)
                     setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
                     setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
                 }
                 val etRad = EditText(this).apply {
                     hint = "Độ bo góc (0 - 20 px)"
                     inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                    setText(cur.optInt("messageRadiusPx", 8).toString())
+                    setText(curTheme.font.messageRadiusPx.toString())
                     setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
                     setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
                 }
@@ -524,33 +608,40 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                     .setTitle(def.name)
                     .setView(wrap)
                     .setPositiveButton(R.string.btn_save) { _, _ ->
-                        val fam = etFont.text.toString().trim().lowercase().takeIf { it in setOf("system", "sans", "serif", "mono") } ?: "system"
-                        val rad = etRad.text.toString().toIntOrNull()?.coerceIn(0, 20) ?: 8
-                        AppPrefs.updatePluginSettings {
-                            it.put("fontFamily", fam)
-                            it.put("messageRadiusPx", rad)
+                        val allowedFonts = if (hasCustomFont) {
+                            setOf("system", "sans", "serif", "mono", "custom")
+                        } else {
+                            setOf("system", "sans", "serif", "mono")
                         }
+                        val fam = etFont.text.toString().trim().lowercase().takeIf { it in allowedFonts } ?: "system"
+                        val rad = etRad.text.toString().toIntOrNull()?.coerceIn(0, 20) ?: 8
+                        val nextState = curTheme.copy(
+                            font = curTheme.font.copy(family = fam, messageRadiusPx = rad).clamped()
+                        )
+                        com.cordbubble.app.core.theme.FloatCordThemeState.saveCurrent(nextState)
                         CordBubbleApp.instance.notifyStyleChanged()
                     }
                     .setNegativeButton(R.string.btn_cancel, null)
                     .show()
             }
             "CustomChatWallpaper" -> {
+                val curTheme = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
+                val oldBlur = curTheme.wallpaper.chatBlurPx
                 val wrap = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(40, 24, 40, 12)
                 }
                 val etDim = EditText(this).apply {
-                    hint = "Độ tối ảnh nền (0 - 90%)"
+                    hint = "Độ tối ảnh nền (0 - 85%)"
                     inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                    setText(cur.optInt("wallpaperDimPercent", 55).toString())
+                    setText(curTheme.wallpaper.chatDimPercent.toString())
                     setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
                     setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
                 }
                 val etBlur = EditText(this).apply {
                     hint = "Độ mờ ảnh nền (0 - 16 px)"
                     inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                    setText(cur.optInt("wallpaperBlurPx", 2).toString())
+                    setText(oldBlur.toString())
                     setTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_primary))
                     setHintTextColor(ContextCompat.getColor(this@PluginManagerActivity, R.color.text_muted))
                 }
@@ -560,13 +651,19 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                     .setTitle(def.name)
                     .setView(wrap)
                     .setPositiveButton(R.string.btn_save) { _, _ ->
-                        val dim = etDim.text.toString().toIntOrNull()?.coerceIn(0, 90) ?: 55
+                        val dim = etDim.text.toString().toIntOrNull()?.coerceIn(0, 85) ?: 60
                         val blur = etBlur.text.toString().toIntOrNull()?.coerceIn(0, 16) ?: 2
-                        AppPrefs.updatePluginSettings {
-                            it.put("wallpaperDimPercent", dim)
-                            it.put("wallpaperBlurPx", blur)
+                        val nextState = curTheme.copy(
+                            wallpaper = curTheme.wallpaper.copy(chatDimPercent = dim, chatBlurPx = blur).clamped()
+                        )
+                        com.cordbubble.app.core.theme.FloatCordThemeState.saveCurrent(nextState)
+                        if (blur != oldBlur) {
+                            com.cordbubble.app.core.theme.WallpaperEngine.reblurChatWallpaperAsync(this, blur) {
+                                CordBubbleApp.instance.notifyStyleChanged()
+                            }
+                        } else {
+                            CordBubbleApp.instance.notifyStyleChanged()
                         }
-                        CordBubbleApp.instance.notifyStyleChanged()
                     }
                     .setNeutralButton("Chọn ảnh") { _, _ ->
                         wallpaperPickerLauncher.launch(
@@ -575,6 +672,10 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                     }
                     .setNegativeButton("Xóa ảnh") { _, _ ->
                         AppPrefs.clearChatWallpaper()
+                        val cleared = curTheme.copy(
+                            wallpaper = curTheme.wallpaper.copy(chatBlurPx = 0).clamped()
+                        )
+                        com.cordbubble.app.core.theme.FloatCordThemeState.saveCurrent(cleared)
                         AppPrefs.setPluginEnabled("CustomChatWallpaper", false)
                         CordBubbleApp.instance.notifyStyleChanged()
                         renderPluginList()
@@ -755,5 +856,11 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                     .show()
             }
         }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        ioExecutor.shutdownNow()
+        super.onDestroy()
     }
 }

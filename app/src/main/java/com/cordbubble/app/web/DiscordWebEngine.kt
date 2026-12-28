@@ -100,7 +100,10 @@ class DiscordWebEngine(
     private var isOnLoginRoute: Boolean = false
     private var isPageCurrentlyLoading: Boolean = false
     private var hasDocumentStartScript: Boolean = false
+    private var docStartScriptHandler: androidx.webkit.ScriptHandler? = null
+    private var lastDocStartBootJson: String = ""
     private var lastAppliedUserScript: String = ""
+    private val docStartRefreshRunnable = Runnable { refreshDocumentStartScriptNow() }
     private val hibernateRunnable = Runnable { performHibernatePause() }
     private val sessionExpiredHintRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -244,8 +247,10 @@ class DiscordWebEngine(
         ) {
             try {
                 // Hydrate boot config & Mini Webpack/Rspack Patcher BEFORE Discord JS executes
-                val combined = buildDocumentStartScript()
-                WebViewCompat.addDocumentStartJavaScript(wv, combined, ALLOWED_ORIGINS)
+                val bootJson = buildBootConfigJsonString()
+                val combined = buildDocumentStartScript(bootJson)
+                docStartScriptHandler = WebViewCompat.addDocumentStartJavaScript(wv, combined, ALLOWED_ORIGINS)
+                lastDocStartBootJson = bootJson
                 hasDocumentStartScript = true
             } catch (_: Exception) {
                 hasDocumentStartScript = false
@@ -286,13 +291,13 @@ class DiscordWebEngine(
         }
     }
 
-    private fun buildBootHydrationJs(): String {
+    private fun buildBootConfigJsonString(): String {
         val bounds = com.cordbubble.app.compat.OemCompatibilityHelper.getSafeScreenBounds(themedContext)
         val isLand = bounds.totalWidth > bounds.totalHeight
         val rulesJson = com.cordbubble.app.core.patcher.PatchRulesRepository.getActiveRulesJson(themedContext)
         val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
         val tokens = state.resolveTokens(themedContext)
-        val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
+        return AppPrefs.discordUiConfig.buildBootConfigJson(
             safeMode = AppPrefs.isSafeModeEnabled,
             accentColorInt = effectiveAccentColor(),
             isLandscape = isLand,
@@ -300,6 +305,9 @@ class DiscordWebEngine(
             themeTokens = tokens,
             themeState = state
         )
+    }
+
+    private fun buildBootHydrationJs(bootJson: String = buildBootConfigJsonString()): String {
         return "window.__FLOATCORD_BOOT_CONFIG__ = $bootJson; window.__CORDBUBBLE_BOOT_CONFIG__ = window.__FLOATCORD_BOOT_CONFIG__;"
     }
 
@@ -308,9 +316,9 @@ class DiscordWebEngine(
         return "try {\n$js\n} catch (_fcErr) { window.__FLOATCORD_BOOT_ERRORS__ = window.__FLOATCORD_BOOT_ERRORS__ || []; window.__FLOATCORD_BOOT_ERRORS__.push($qLabel + ': ' + String((_fcErr && (_fcErr.message || _fcErr)) || 'err')); }"
     }
 
-    private fun buildDocumentStartScript(): String {
-        return buildString(miniPatcherJs.length + pluginsPhase2Js.length + bridgeJs.length + 2048) {
-            append(wrapScriptIsolated("bootConfig", buildBootHydrationJs()))
+    private fun buildDocumentStartScript(bootJson: String = buildBootConfigJsonString()): String {
+        return buildString(miniPatcherJs.length + pluginsPhase2Js.length + bridgeJs.length + bootJson.length + 2048) {
+            append(wrapScriptIsolated("bootConfig", buildBootHydrationJs(bootJson)))
             append('\n')
             if (bridgeJs.isNotBlank()) {
                 append(wrapScriptIsolated("bridge_init.js", bridgeJs))
@@ -323,6 +331,23 @@ class DiscordWebEngine(
             if (pluginsPhase2Js.isNotBlank()) {
                 append(wrapScriptIsolated("plugins_phase2.js", pluginsPhase2Js))
             }
+        }
+    }
+
+    private fun refreshDocumentStartScriptNow(bootJsonOpt: String? = null) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val bootJson = bootJsonOpt ?: buildBootConfigJsonString()
+        if (bootJson == lastDocStartBootJson && docStartScriptHandler != null) return
+        try {
+            docStartScriptHandler?.remove()
+            docStartScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                buildDocumentStartScript(bootJson),
+                ALLOWED_ORIGINS
+            )
+            lastDocStartBootJson = bootJson
+            hasDocumentStartScript = true
+        } catch (_: Exception) {
         }
     }
 
@@ -488,7 +513,7 @@ class DiscordWebEngine(
                         val txt = obj.optString("text", "")
                         if (txt.isNotEmpty()) {
                             val cm = themedContext.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("CordBubble", txt))
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("FloatCord", txt))
                         }
                     }
                     "save_media" -> {
@@ -616,6 +641,8 @@ class DiscordWebEngine(
 
     fun reload() {
         healAttempts.clear()
+        mainHandler.removeCallbacks(docStartRefreshRunnable)
+        refreshDocumentStartScriptNow()
         webView.evaluateJavascript("window.__FLOATCORD_BOOT_ERRORS__ = [];", null)
         webView.settings.userAgentString = WebViewSessionHelper.buildUserAgent(themedContext)
         if (isHibernated) {
@@ -707,23 +734,15 @@ class DiscordWebEngine(
     }
 
     fun applyCoreBootConfigNow() {
-        val bounds = com.cordbubble.app.compat.OemCompatibilityHelper.getSafeScreenBounds(themedContext)
-        val isLand = bounds.totalWidth > bounds.totalHeight
-        val rulesJson = com.cordbubble.app.core.patcher.PatchRulesRepository.getActiveRulesJson(themedContext)
-        val state = com.cordbubble.app.core.theme.FloatCordThemeState.loadCurrent()
-        val tokens = state.resolveTokens(themedContext)
-        val bootJson = AppPrefs.discordUiConfig.buildBootConfigJson(
-            safeMode = AppPrefs.isSafeModeEnabled,
-            accentColorInt = effectiveAccentColor(),
-            isLandscape = isLand,
-            otaRulesJson = rulesJson,
-            themeTokens = tokens,
-            themeState = state
-        )
+        val bootJson = buildBootConfigJsonString()
         webView.evaluateJavascript(
             "window.__cordBubbleApplyBootConfig && window.__cordBubbleApplyBootConfig($bootJson);",
             null
         )
+        if (bootJson != lastDocStartBootJson) {
+            mainHandler.removeCallbacks(docStartRefreshRunnable)
+            mainHandler.postDelayed(docStartRefreshRunnable, 800L)
+        }
         executeUserScriptIfAllowed(force = false)
     }
 
@@ -970,7 +989,8 @@ class DiscordWebEngine(
             WebViewSessionHelper.flushSessionNow()
             when (AppPrefs.ramMode) {
                 RamMode.ACTIVE -> {
-                    applyHiddenStateToPage(false)
+                    // Still pause 3s DOM heartbeat & CSS animations when collapsed (keeps WebSocket/Flux live for 0ms reopen!)
+                    applyHiddenStateToPage(true)
                 }
                 RamMode.STANDBY -> {
                     applyHiddenStateToPage(true)
@@ -1020,6 +1040,11 @@ class DiscordWebEngine(
 
     fun destroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        try {
+            docStartScriptHandler?.remove()
+        } catch (_: Exception) {
+        }
+        docStartScriptHandler = null
         try {
             // Flush session & stop loading cleanly — DO NOT loadUrl("about:blank") or clearHistory()!
             webView.stopLoading()

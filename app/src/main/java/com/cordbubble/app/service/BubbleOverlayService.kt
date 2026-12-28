@@ -629,8 +629,8 @@ class BubbleOverlayService : Service(),
 
         pView.onBackPressedListener = {
             if (isPanelExpanded) {
-                if (currentImeBottomPx > 0) {
-                    // Tier 1: Dismiss keyboard only
+                if (currentImeBottomPx > 0 || isWebInputFocused) {
+                    // Tier 1: Dismiss keyboard (including floating OEM keyboards!) only
                     hideKeyboardCleanly()
                     true
                 } else {
@@ -698,10 +698,10 @@ class BubbleOverlayService : Service(),
             val changed = (imeBottom != currentImeBottomPx) || (sysBottom != currentSystemBarBottomPx)
             currentImeBottomPx = imeBottom
             currentSystemBarBottomPx = sysBottom
-            btnPanelHideKeyboard?.visibility = if (imeBottom > 0) View.VISIBLE else View.GONE
             if (imeBottom == 0 && System.currentTimeMillis() - lastKeyboardHideMs < 600L) {
                 isWebInputFocused = false
             }
+            btnPanelHideKeyboard?.visibility = if (imeBottom > 0 || isWebInputFocused) View.VISIBLE else View.GONE
             if (changed && isPanelExpanded && !isAwaitingFilePicker) {
                 updatePanelGeometry()
             }
@@ -2247,6 +2247,7 @@ class BubbleOverlayService : Service(),
 
     override fun onInputFocusChanged(focused: Boolean) {
         isWebInputFocused = focused
+        btnPanelHideKeyboard?.visibility = if (currentImeBottomPx > 0 || focused) View.VISIBLE else View.GONE
     }
 
     override fun onElementSelectorPicked(selector: String) {

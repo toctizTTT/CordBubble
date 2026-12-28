@@ -459,4 +459,8 @@
     <string name="dialog_export_script_desc">Bạn đang có mã UserScript trong Xưởng Code. Bạn có muốn đính kèm đoạn mã này vào tệp xuất không?</string>
     <string name="btn_export_theme_safe">Chỉ xuất giao diện</string>
     <string name="btn_export_include_script">Đính kèm cả UserScript</string>
+    <string name="dialog_pending_rollback_title">Chưa xác nhận thay đổi giao diện</string>
+    <string name="dialog_pending_rollback_desc">Bạn đang có thay đổi chờ xác nhận trong 10 giây. Bạn muốn giữ thay đổi mới hay hoàn tác về giao diện cũ trước khi thoát?</string>
+    <string name="btn_keep_before_exit">Giữ thay đổi</string>
+    <string name="btn_revert_before_exit">Hoàn tác</string>
 </resources>

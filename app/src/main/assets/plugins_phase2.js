@@ -58,14 +58,55 @@
     function getComposer() {
         return document.querySelector('[role="textbox"][contenteditable="true"], [class*="slateTextArea_"][contenteditable="true"]');
     }
+    var internalPasteFlag = false;
+    function notifySendBtnSync() {
+        try {
+            if (typeof core.syncSendButtonState === "function") core.syncSendButtonState(null);
+        } catch (_e) {}
+    }
     function insertIntoComposer(text) {
         var box = getComposer();
         if (!box) return false;
+        var s = String(text || "");
         try {
             box.focus();
-            document.execCommand("insertText", false, String(text));
+            var beforeTxt = String(box.textContent || "");
+            // 1. Standard Slate InputEvent("beforeinput")
+            if (typeof InputEvent === "function" && typeof box.dispatchEvent === "function") {
+                try {
+                    box.dispatchEvent(new InputEvent("beforeinput", {
+                        inputType: "insertText",
+                        data: s,
+                        bubbles: true,
+                        cancelable: true
+                    }));
+                } catch (_eIn) {}
+            }
+            // 2. Synthetic ClipboardEvent("paste") with internal flag so ClearURLs never loops
+            if (String(box.textContent || "") === beforeTxt && typeof DataTransfer === "function" && typeof ClipboardEvent === "function") {
+                try {
+                    var dt = new DataTransfer();
+                    dt.setData("text/plain", s);
+                    internalPasteFlag = true;
+                    box.dispatchEvent(new ClipboardEvent("paste", {
+                        clipboardData: dt,
+                        bubbles: true,
+                        cancelable: true
+                    }));
+                } catch (_eCp) {
+                } finally {
+                    internalPasteFlag = false;
+                }
+            }
+            // 3. Final fallback for legacy Chromium WebViews
+            if (String(box.textContent || "") === beforeTxt && typeof document.execCommand === "function") {
+                document.execCommand("insertText", false, s);
+            }
+            notifySendBtnSync();
             return true;
-        } catch (_e) { return false; }
+        } catch (_e) {
+            return false;
+        }
     }
     function getMessageText(itemEl) {
         if (!itemEl) return "";
@@ -213,8 +254,8 @@
         defaultEnabled: true,
         styles:
             ".cb-msg-bar{display:inline-flex;gap:4px;margin-top:4px;flex-wrap:wrap;}" +
-            ".cb-msg-btn{background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:3px 7px;cursor:pointer;}" +
-            ".cb-msg-btn:active{background:#FFFFFF;color:#0A0A0A;}",
+            ".cb-msg-btn{background:var(--fc-surface,#141414);color:var(--fc-text,#FAFAFA);border:1px solid var(--fc-border,#262626);border-radius:4px;font-size:10px;font-weight:700;padding:3px 7px;cursor:pointer;}" +
+            ".cb-msg-btn:active{background:var(--fc-accent,#E31B1B);color:var(--fc-accent-ink,#FFFFFF);}",
         onMount: function (ctx) {
             ctx.setStat("ACTIVE", 0, "Nhấn giữ tin nhắn để hiện thanh chép");
             function openBarForTarget(target) {
@@ -389,8 +430,8 @@
         category: "messaging",
         defaultEnabled: true,
         styles:
-            ".cb-split-bar{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#141414;border:1px solid #262626;border-radius:6px;margin:4px 8px;font-size:11px;color:#FAFAFA;}" +
-            ".cb-split-bar button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:4px 8px;font-size:10.5px;font-weight:700;cursor:pointer;}",
+            ".cb-split-bar{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--fc-surface,#141414);border:1px solid var(--fc-border,#262626);border-radius:6px;margin:4px 8px;font-size:11px;color:var(--fc-text,#FAFAFA);}" +
+            ".cb-split-bar button{background:var(--fc-accent,#E31B1B);color:var(--fc-accent-ink,#FFFFFF);border:0;border-radius:4px;padding:4px 8px;font-size:10.5px;font-weight:700;cursor:pointer;}",
         onMount: function (ctx) {
             ctx.setStat("ACTIVE", 0, "Sẵn sàng canh tin vượt 2000 ký tự");
             function showSplitBar(fullText) {
@@ -423,8 +464,8 @@
                     var box = getComposer();
                     if (!box || idx >= splitQueue.length) return;
                     box.focus();
-                    document.execCommand("selectAll", false, null);
-                    document.execCommand("insertText", false, splitQueue[idx]);
+                    if (typeof document.execCommand === "function") document.execCommand("selectAll", false, null);
+                    insertIntoComposer(splitQueue[idx]);
                     idx += 1;
                     if (idx >= splitQueue.length) {
                         if (bar.parentNode) bar.parentNode.removeChild(bar);
@@ -447,8 +488,8 @@
                 });
                 var btnClose = document.createElement("button");
                 btnClose.type = "button";
-                btnClose.style.background = "#262626";
-                btnClose.style.color = "#FAFAFA";
+                btnClose.style.background = "var(--fc-surface-elevated,#262626)";
+                btnClose.style.color = "var(--fc-text,#FAFAFA)";
                 btnClose.textContent = "Đóng";
                 btnClose.addEventListener("click", function () {
                     if (bar.parentNode) bar.parentNode.removeChild(bar);
@@ -514,7 +555,7 @@
                         try {
                             var delCount = key.length + (trailingChar && txt.endsWith(trailingChar) ? trailingChar.length : 0);
                             for (var d = 0; d < delCount; d++) document.execCommand("delete", false, null);
-                            document.execCommand("insertText", false, val + trailingChar);
+                            insertIntoComposer(val + trailingChar);
                             ctx.bumpHit("Đã bung " + key);
                         } catch (_e) {}
                         return true;
@@ -523,6 +564,7 @@
                 return false;
             }
             macroListener = function (e) {
+                if (e.isComposing || e.keyCode === 229) return;
                 if (e.key !== " " && e.key !== "Enter") return;
                 var box = getComposer();
                 if (!box || (e.target !== box && !box.contains(e.target))) return;
@@ -531,6 +573,7 @@
                 }
             };
             macroInputListener = function (e) {
+                if (e.isComposing) return;
                 if (e.inputType !== "insertText" || e.data !== " ") return;
                 var box = getComposer();
                 if (!box || (e.target !== box && !box.contains(e.target))) return;
@@ -556,9 +599,9 @@
         styles:
             ".cb-ts-btn{width:28px;height:28px;min-width:28px;max-width:28px;padding:0;margin:0 2px;display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 28px;border:1px solid var(--fc-border,#262626);border-radius:6px;background:transparent;color:var(--fc-text-secondary,#A1A1AA);font-size:12px;font-weight:700;line-height:1;cursor:pointer;}" +
             ".cb-ts-btn:active{background:var(--fc-surface-elevated,#1C1C1C);color:var(--fc-text,#FAFAFA);}" +
-            ".cb-ts-pop{position:fixed;bottom:68px;left:12px;right:12px;z-index:1200;background:#141414;border:1px solid #262626;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;color:#FAFAFA;font-size:12px;}" +
+            ".cb-ts-pop{position:fixed;bottom:68px;left:12px;right:12px;z-index:1200;background:var(--fc-surface,#141414);border:1px solid var(--fc-border,#262626);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;color:var(--fc-text,#FAFAFA);font-size:12px;}" +
             ".cb-ts-row{display:flex;gap:6px;flex-wrap:wrap;}" +
-            ".cb-ts-row button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:6px 10px;font-weight:700;font-size:11px;cursor:pointer;}",
+            ".cb-ts-row button{background:var(--fc-accent,#E31B1B);color:var(--fc-accent-ink,#FFFFFF);border:0;border-radius:4px;padding:6px 10px;font-weight:700;font-size:11px;cursor:pointer;}",
         onMount: function (ctx) {
             ctx.setStat("WAITING", 0, "Đang chờ hàng nút trong ô nhập");
             ctx.registerSlot("message-input-bar", "ts-picker", function () {
@@ -576,9 +619,10 @@
                     pop.className = "cb-ts-pop";
                     var inp = document.createElement("input");
                     inp.type = "datetime-local";
-                    inp.style.background = "#0A0A0A";
-                    inp.style.color = "#FAFAFA";
-                    inp.style.border = "1px solid #262626";
+                    inp.style.background = "var(--fc-canvas,#0A0A0A)";
+                    inp.style.color = "var(--fc-text,#FAFAFA)";
+                    inp.style.border = "1px solid var(--fc-border,#262626)";
+                    inp.style.colorScheme = "light dark";
                     inp.style.padding = "6px";
                     var d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
                     inp.value = d.toISOString().slice(0, 16);
@@ -602,8 +646,8 @@
                     });
                     var closeBtn = document.createElement("button");
                     closeBtn.type = "button";
-                    closeBtn.style.background = "#262626";
-                    closeBtn.style.color = "#FAFAFA";
+                    closeBtn.style.background = "var(--fc-surface-elevated,#262626)";
+                    closeBtn.style.color = "var(--fc-text,#FAFAFA)";
                     closeBtn.textContent = "Đóng";
                     closeBtn.addEventListener("click", function () {
                         if (pop.parentNode) pop.parentNode.removeChild(pop);
@@ -631,8 +675,8 @@
         category: "messaging",
         defaultEnabled: true,
         styles:
-            '[class*="messagesWrapper_"] pre{position:relative !important;max-width:100% !important;overflow-x:auto !important;white-space:pre !important;padding-top:26px !important;border:1px solid #262626 !important;border-radius:6px !important;}' +
-            ".cb-code-copy{position:absolute;top:4px;right:4px;z-index:5;background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:2px 6px;cursor:pointer;}",
+            '[class*="messagesWrapper_"] pre{position:relative !important;max-width:100% !important;overflow-x:auto !important;white-space:pre !important;padding-top:26px !important;border:1px solid var(--fc-border,#262626) !important;border-radius:6px !important;}' +
+            ".cb-code-copy{position:absolute;top:4px;right:4px;z-index:5;background:var(--fc-surface,#141414);color:var(--fc-text,#FAFAFA);border:1px solid var(--fc-border,#262626);border-radius:4px;font-size:10px;font-weight:700;padding:2px 6px;cursor:pointer;}",
         onMount: function (ctx) {
             var attached = 0;
             ctx.setStat("WAITING", 0, "Chưa gặp khung mã trên kênh này");
@@ -697,6 +741,7 @@
     function ensureUrlPasteHook() {
         if (urlPasteListener) return;
         urlPasteListener = function (e) {
+            if (internalPasteFlag) return;
             var en = getCfg().enabledPlugins || {};
             var doClear = !!en.ClearURLs && !getCfg().safeMode;
             var doFix = !!en.FixMediaLinks && !getCfg().safeMode;
@@ -750,9 +795,9 @@
         category: "messaging",
         defaultEnabled: true,
         styles:
-            ".cb-mv-backdrop{position:fixed;inset:0;z-index:2000;background:#0A0A0A;display:flex;flex-direction:column;}" +
-            ".cb-mv-top{display:flex;justify-content:space-between;padding:8px 12px;background:#141414;border-bottom:1px solid #262626;gap:8px;}" +
-            ".cb-mv-top button{background:#FFFFFF;color:#0A0A0A;border:0;border-radius:4px;padding:6px 12px;font-weight:700;font-size:12px;}" +
+            ".cb-mv-backdrop{position:fixed;inset:0;z-index:2000;background:var(--fc-canvas,#0A0A0A);display:flex;flex-direction:column;}" +
+            ".cb-mv-top{display:flex;justify-content:space-between;padding:8px 12px;background:var(--fc-surface,#141414);border-bottom:1px solid var(--fc-border,#262626);gap:8px;}" +
+            ".cb-mv-top button{background:var(--fc-accent,#E31B1B);color:var(--fc-accent-ink,#FFFFFF);border:0;border-radius:4px;padding:6px 12px;font-weight:700;font-size:12px;}" +
             ".cb-mv-stage{flex:1;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none;}" +
             ".cb-mv-stage img{max-width:100%;max-height:100%;transform-origin:center center;}",
         onMount: function (ctx) {
@@ -776,8 +821,8 @@
                 });
                 var btnClose = document.createElement("button");
                 btnClose.type = "button";
-                btnClose.style.background = "#262626";
-                btnClose.style.color = "#FAFAFA";
+                btnClose.style.background = "var(--fc-surface-elevated,#262626)";
+                btnClose.style.color = "var(--fc-text,#FAFAFA)";
                 btnClose.textContent = "Đóng";
                 btnClose.addEventListener("click", function () {
                     if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
@@ -850,7 +895,7 @@
         defaultEnabled: true,
         styles:
             ".cb-voice-bar{display:inline-flex;gap:4px;margin-top:4px;}" +
-            ".cb-voice-btn{background:#141414;color:#FAFAFA;border:1px solid #262626;border-radius:4px;font-size:10px;font-weight:700;padding:3px 7px;cursor:pointer;}",
+            ".cb-voice-btn{background:var(--fc-surface,#141414);color:var(--fc-text,#FAFAFA);border:1px solid var(--fc-border,#262626);border-radius:4px;font-size:10px;font-weight:700;padding:3px 7px;cursor:pointer;}",
         onMount: function (ctx) {
             var count = 0;
             ctx.setStat("WAITING", 0, "Chưa gặp tin nhắn thoại trên kênh");
@@ -987,8 +1032,8 @@
         category: "privacy",
         defaultEnabled: false,
         styles:
-            ".cb-log-tag{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:3px;background:#262626;color:#E31B1B;font-size:9.5px;font-weight:700;}" +
-            ".cb-log-old{opacity:0.62;font-style:italic;border-left:2px solid #E31B1B;padding-left:6px;margin-top:2px;font-size:11.5px;}",
+            ".cb-log-tag{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:3px;background:var(--fc-surface-elevated,#262626);color:var(--fc-danger,#E31B1B);font-size:9.5px;font-weight:700;}" +
+            ".cb-log-old{opacity:0.62;font-style:italic;border-left:2px solid var(--fc-danger,#E31B1B);padding-left:6px;margin-top:2px;font-size:11.5px;}",
         onMount: function (ctx) {
             var disp = ctx.findStore("FluxDispatcher");
             if (disp && disp.subscribe) {
@@ -1526,6 +1571,7 @@
     // 24. DynamicSystemTheme (strictly inside fc-layer-4-plugins!)
     function applyDynamicAccent(ctx) {
         var hex = getSettings().dynamicAccentHex || "";
+        var inkHex = getSettings().dynamicAccentInkHex || "";
         var setExtra = core.styles && core.styles.setPluginExtraCss;
         if (!setExtra) return;
         if (!hex || getCfg().safeMode || !(getCfg().enabledPlugins || {}).DynamicSystemTheme) {
@@ -1533,7 +1579,8 @@
             if (ctx && ctx.setStat) ctx.setStat("WAITING", 0, "Chưa có màu nhấn từ hệ thống");
             return;
         }
-        setExtra("dyn-theme", ":root{--fc-accent:" + hex + " !important;--cb-accent:" + hex + " !important;}[class*=\"channelTextArea_\"]:focus-within{outline:1.5px solid " + hex + " !important;}");
+        var inkDecl = inkHex ? ("--fc-accent-ink:" + inkHex + " !important;") : "";
+        setExtra("dyn-theme", ":root{--fc-accent:" + hex + " !important;" + inkDecl + "--cb-accent:" + hex + " !important;}[class*=\"channelTextArea_\"]:focus-within{outline:1.5px solid " + hex + " !important;}");
         if (ctx && ctx.setStat) ctx.setStat("ACTIVE", 1, "Đang đồng bộ màu nhấn " + hex);
     }
     core.registerPlugin({

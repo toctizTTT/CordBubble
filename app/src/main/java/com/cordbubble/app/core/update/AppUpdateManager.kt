@@ -361,11 +361,25 @@ object AppUpdateManager {
         }
     }
 
+    private fun isAllowedRedirectHost(urlStr: String): Boolean {
+        val host = try {
+            Uri.parse(urlStr).host.orEmpty().lowercase()
+        } catch (_: Exception) {
+            return false
+        }
+        return host == "github.com" ||
+            host.endsWith(".github.com") ||
+            host.endsWith(".githubusercontent.com")
+    }
+
     private fun openHttpsWithRedirects(initialUrl: String): HttpURLConnection {
         var currentUrl = initialUrl
         repeat(MAX_REDIRECTS) {
             if (!currentUrl.startsWith("https://")) {
                 throw SecurityException("Non-HTTPS redirect blocked")
+            }
+            if (!isAllowedRedirectHost(currentUrl)) {
+                throw SecurityException("Disallowed redirect host blocked")
             }
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"

@@ -77,7 +77,7 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
     private var pendingImageTarget: ImageTarget = ImageTarget.AVATAR
 
     private var previewChatBmp: Bitmap? = null
-    private var previewChatBmpVersion: Long = -1L
+    private var previewChatBmpKey: String = ""
     private var pendingExportIncludeUserScript: Boolean = false
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -149,9 +149,21 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
         currentUiConfig = AppPrefs.discordUiConfig
         currentThemeState = FloatCordThemeState.loadCurrent()
 
-        binding.btnBack.setOnClickListener { finish() }
+        binding.btnBack.setOnClickListener { handleExitAttempt() }
         binding.btnResetAll.setOnClickListener { confirmResetAll() }
-        binding.btnApplyNow.setOnClickListener { commitAndHotReload(showToast = true) }
+        binding.btnApplyNow.setOnClickListener {
+            if (SafetyRollbackManager.hasPendingRollback()) {
+                SafetyRollbackManager.confirmKeep()
+                mainHandler.removeCallbacks(rollbackTickRunnable)
+                binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
+            }
+            commitAndHotReload(showToast = true)
+        }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleExitAttempt()
+            }
+        })
 
         setupRollbackBanner()
         setupRail()
@@ -199,6 +211,28 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
             binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
             Toast.makeText(this, R.string.msg_rollback_reverted, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun handleExitAttempt() {
+        if (!SafetyRollbackManager.hasPendingRollback()) {
+            finish()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.dialog_pending_rollback_title)
+            .setMessage(R.string.dialog_pending_rollback_desc)
+            .setPositiveButton(R.string.btn_keep_before_exit) { _, _ ->
+                SafetyRollbackManager.confirmKeep()
+                mainHandler.removeCallbacks(rollbackTickRunnable)
+                binding.rollbackBanner.rollbackBannerRoot.visibility = View.GONE
+                finish()
+            }
+            .setNegativeButton(R.string.btn_revert_before_exit) { _, _ ->
+                mainHandler.removeCallbacks(rollbackTickRunnable)
+                SafetyRollbackManager.revertNow()
+                finish()
+            }
+            .show()
     }
 
     private fun startRollbackCountdown(snapshotJson: String) {
@@ -364,6 +398,7 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                 accentHex = accentHex,
                 textPrimaryHex = textHex
             )
+            AppPrefs.setPluginEnabled("DynamicSystemTheme", false)
             updateThemeState {
                 it.copy(
                     name = "Tự phối màu",
@@ -451,6 +486,9 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                 tvMeta.setTextColor(pack.textSecondary)
                 tvMeta.typeface = tf
                 card.setOnClickListener {
+                    if (pack.id != ThemePackCatalog.PACK_MATERIAL_YOU) {
+                        AppPrefs.setPluginEnabled("DynamicSystemTheme", false)
+                    }
                     updateThemeState {
                         it.copy(name = pack.displayName, themePackId = pack.id)
                     }
@@ -519,6 +557,7 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                 gamingLiteCss = true,
                 focusChatOnly = true
             )
+            AppPrefs.setPluginEnabled("DynamicSystemTheme", false)
             currentThemeState = currentThemeState.copy(
                 name = "AMOLED Pure",
                 themePackId = "amoled_pure",
@@ -715,7 +754,7 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
             AppPrefs.clearChatWallpaper()
             previewChatBmp?.let { if (!it.isRecycled) it.recycle() }
             previewChatBmp = null
-            previewChatBmpVersion = -1L
+            previewChatBmpKey = ""
             applyActiveTheme()
             commitAndHotReload(showToast = false)
             Toast.makeText(this, R.string.msg_wallpaper_cleared, Toast.LENGTH_SHORT).show()
@@ -1254,15 +1293,17 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
 
     private fun refreshChatPreviewBitmapAsync() {
         val ver = AppPrefs.chatWallpaperVersion
-        if (ver == previewChatBmpVersion) {
+        val wantBlurred = currentThemeState.wallpaper.chatBlurPx > 0
+        val cacheKey = "$ver|$wantBlurred"
+        if (cacheKey == previewChatBmpKey) {
             renderSplitPreview()
             return
         }
-        val file = WallpaperEngine.getChatWallpaperFile(AppPrefs.appFilesDir())
+        val file = WallpaperEngine.getChatWallpaperFile(AppPrefs.appFilesDir(), blurred = wantBlurred)
         if (file == null) {
             previewChatBmp?.let { if (!it.isRecycled) it.recycle() }
             previewChatBmp = null
-            previewChatBmpVersion = ver
+            previewChatBmpKey = cacheKey
             renderSplitPreview()
             return
         }
@@ -1280,7 +1321,7 @@ class BubbleCustomizeActivity : AppCompatActivity(), CordBubbleApp.StyleChangeLi
                 }
                 previewChatBmp?.let { if (it !== bmp && !it.isRecycled) it.recycle() }
                 previewChatBmp = bmp
-                previewChatBmpVersion = ver
+                previewChatBmpKey = cacheKey
                 renderSplitPreview()
             }
         }

@@ -75,6 +75,14 @@ const mockUserGuildSettingsStore = {
   isChannelMuted: () => false
 };
 
+const mockMessagesDb = {
+  "444555666:9001": { id: "9001", channel_id: "444555666", author: { id: "ME_999", username: "Toctiz" }, content: "Grouped self msg" }
+};
+const mockMessageStore = {
+  getName: () => "MessageStore",
+  getMessage: (chId, msgId) => mockMessagesDb[`${chId}:${msgId}`] || null
+};
+
 const mockWebpackRequire = {
   c: {
     m1: { exports: { default: mockFluxDispatcher } },
@@ -82,7 +90,8 @@ const mockWebpackRequire = {
     m3: { exports: { default: mockChannelStore } },
     m4: { exports: { default: mockReadStateStore } },
     m5: { exports: { default: mockPrivateChannelSortStore } },
-    m6: { exports: { default: mockUserGuildSettingsStore } }
+    m6: { exports: { default: mockUserGuildSettingsStore } },
+    m7: { exports: { default: mockMessageStore } }
   }
 };
 
@@ -725,7 +734,19 @@ check(
   `histHL=${histHighlighted}, histAlerts=${histAlerts.length}, liveKw=${kwLiveAlerts.length}, spamKw=${kwSpamAlerts.length}`
 );
 
-// Test 13: TrueBubbleLayout layout & isolation guardrails intact
+// Test 13 (BUG-013): TrueBubbleLayout handles grouped top-of-scroller msg (NO username/avatar header) via MessageStore!
+const groupedSelfTop = makeMessageNode({
+  domId: "chat-messages-444555666-9001",
+  authorId: "ME_999",
+  authorName: "Toctiz",
+  text: "Tin gop dau man hinh",
+  includeAuthorHeader: false
+});
+activeMessages = [groupedSelfTop, msgB2];
+flushTimers(400);
+core.applyConfig({ ...bootCfg, enabledPlugins: { ...enabledPlugins, TrueBubbleLayout: true } });
+flushTimers(400);
+const groupedIsSelf = groupedSelfTop.item.getAttribute("data-cb-self") === "true";
 const tbCssCheck = layer4Css.includes('li[data-cb-self="true"],li[data-cb-self="false"]')
   && layer4Css.includes('[data-cb-self="true"] [class*="contents_"] > img[class*="avatar_"]')
   && layer4Css.includes("padding-left:54px !important")
@@ -733,34 +754,40 @@ const tbCssCheck = layer4Css.includes('li[data-cb-self="true"],li[data-cb-self="
 const b1NoHeaderLeak = msgB1.header.children.filter((c) => c.className === "cb-created-tag").length === 0;
 check(
   13,
-  "TrueBubbleLayout keeps self-right/other-left padding, hidden self avatar & zero header Snowflake leaks",
-  b1Self && b2Other && tbCssCheck && b1NoHeaderLeak,
-  `b1Self=${b1Self}, b2Other=${b2Other}, tbCss=${tbCssCheck}, noHeaderLeak=${b1NoHeaderLeak}`
+  "TrueBubbleLayout aligns headerless grouped top message via MessageStore & keeps CSS guardrails intact",
+  groupedIsSelf && b1Self && b2Other && tbCssCheck && b1NoHeaderLeak,
+  `groupedSelf=${groupedIsSelf}, b1Self=${b1Self}, b2Other=${b2Other}, tbCss=${tbCssCheck}, noHeaderLeak=${b1NoHeaderLeak}`
 );
 
-// Test 14: Stress-test ALL 43/43 plugins from PluginCatalog.kt enabled simultaneously with errorCount === 0
+// Test 14 (BUG-003 & Stress-Test): ALL 43/43 plugins enabled, DEFAULT_ENABLED parity & --fc-accent-ink sync!
 const all43Enabled = {};
 for (const id of catalogIds) all43Enabled[id] = true;
+const defMatch = miniJs.match(/var DEFAULT_ENABLED = \{([\s\S]*?)\};/);
+const defKeys = defMatch ? [...defMatch[1].matchAll(/"([A-Za-z0-9_]+)"\s*:/g)].map((m) => m[1]) : [];
+const defParityOk = defKeys.length === catalogIds.length && catalogIds.every((id) => defKeys.includes(id));
 core.applyConfig({
   ...bootCfg,
   enabledPlugins: all43Enabled,
   pluginSettings: {
     keywords: "boss",
     dynamicAccentHex: "#38BDF8",
+    dynamicAccentInkHex: "#0A0A0A",
     chatWallpaperUrl: "https://discord.com/__fc_local__/chat_wallpaper.jpg?v=1",
     fontFamily: "sans",
     messageRadiusPx: 10
   }
 });
 flushTimers(400);
+const layer4Css43 = createdStyles.get("fc-layer-4-plugins")?.textContent || "";
+const hasDynamicAccentInk = layer4Css43.includes("--fc-accent:#38BDF8 !important;--fc-accent-ink:#0A0A0A !important;");
 const diag43 = JSON.parse(core.getDiagnosticsJson());
 const failed43 = Object.entries(diag43.pluginStats || {}).filter(([, v]) => v?.status === "FAILED");
 const bootErr43 = ctx.__FLOATCORD_BOOT_ERRORS__ || [];
 check(
   14,
-  "Stress-test ALL 43/43 PluginCatalog plugins enabled simultaneously with 0 errors",
-  catalogIds.length === 43 && diag43.activePlugins.length === 43 && diag43.errorCount === 0 && failed43.length === 0 && bootErr43.length === 0,
-  `catalog=${catalogIds.length}, active=${diag43.activePlugins.length}, errorCount=${diag43.errorCount}, failed=${failed43.length}, bootErr=${bootErr43.length}`
+  "Stress-test ALL 43/43 plugins, DEFAULT_ENABLED parity & DynamicSystemTheme --fc-accent-ink sync",
+  catalogIds.length === 43 && defParityOk && hasDynamicAccentInk && diag43.activePlugins.length === 43 && diag43.errorCount === 0 && failed43.length === 0 && bootErr43.length === 0,
+  `catalog=${catalogIds.length}, defKeys=${defKeys.length}, inkSync=${hasDynamicAccentInk}, active=${diag43.activePlugins.length}, errorCount=${diag43.errorCount}, failed=${failed43.length}, bootErr=${bootErr43.length}`
 );
 
 if (failed > 0) {

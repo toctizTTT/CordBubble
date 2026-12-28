@@ -26,7 +26,6 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
     private val delivered = AtomicBoolean(false)
     private val watchdogHandler = Handler(Looper.getMainLooper())
-    private val copyExecutor = Executors.newSingleThreadExecutor()
     private var launchedPicker = false
     private var myRequestId: Long = 0L
 
@@ -96,7 +95,17 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             launchPicker()
+        } else {
+            launchedPicker = savedInstanceState.getBoolean(KEY_LAUNCHED_PICKER, false)
+            if (!launchedPicker) {
+                finishWithResult(null)
+            }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_LAUNCHED_PICKER, launchedPicker)
     }
 
     private fun launchPicker() {
@@ -286,7 +295,6 @@ class FilePickerProxyActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         watchdogHandler.removeCallbacks(watchdogRunnable)
-        copyExecutor.shutdown()
         if (!isChangingConfigurations) {
             val isCurrentRequest = (myRequestId == activeRequestId)
             if (delivered.compareAndSet(false, true) && isCurrentRequest) {
@@ -308,9 +316,11 @@ class FilePickerProxyActivity : AppCompatActivity() {
         private const val EXTRA_ACCEPT_TYPES = "extra_accept_types"
         private const val EXTRA_ALLOW_MULTIPLE = "extra_allow_multiple"
         private const val EXTRA_REQUEST_ID = "extra_request_id"
+        private const val KEY_LAUNCHED_PICKER = "state_launched_picker"
         private const val WATCHDOG_TIMEOUT_MS = 180_000L
         private const val UPLOAD_TTL_MS = 60L * 60L * 1000L
 
+        private val copyExecutor = Executors.newSingleThreadExecutor()
         private val requestSeq = AtomicLong(0L)
 
         @Volatile

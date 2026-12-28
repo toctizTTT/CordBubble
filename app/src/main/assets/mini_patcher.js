@@ -54,7 +54,35 @@
         "RealtimeDispatcherBridge": true,
         "NativeMarkAsRead": true,
         "HapticBridge": true,
-        "ContextAwareAutoProfile": true
+        "ContextAwareAutoProfile": true,
+        "SwipeToReply": true,
+        "DoubleTapAction": true,
+        "QuickMessageToolbar": true,
+        "NoReplyMention": true,
+        "SilentTyping": false,
+        "SplitLargeMessages": true,
+        "QuickMacros": true,
+        "TimestampPicker": true,
+        "BetterCodeblocks": true,
+        "ClearURLs": true,
+        "FixMediaLinks": false,
+        "EnhancedMediaViewer": true,
+        "VoiceMessagePlus": true,
+        "InlineTranslate": true,
+        "SessionMessageLogger": false,
+        "PrivacyBlurMode": false,
+        "KeywordHighlighter": true,
+        "HideBlockedMessages": true,
+        "ReadOnlyLock": false,
+        "LocalNicknames": true,
+        "CustomTimestamps": false,
+        "MiniProfileExtras": true,
+        "CustomChatWallpaper": false,
+        "DynamicSystemTheme": false,
+        "TypographyControl": true,
+        "NativeQuickSwitcher": true,
+        "ClipboardImageBridge": true,
+        "ChatExporter": true
     };
 
     var DEFAULT_SELECTORS = {
@@ -334,14 +362,14 @@
         '[class*="chatContent_"],[class*="form_"],[class*="channelTextArea_"],[class*="scrollableContainer_"]{overflow:visible !important;}' +
         '[class*="autocomplete_"],[class*="autocompleteInner_"]{display:block !important;visibility:visible !important;opacity:1 !important;max-height:45vh !important;overflow-y:auto !important;overflow-x:hidden !important;z-index:1000 !important;}' +
         '[class*="autocomplete_"] [class*="rail_"]{display:flex !important;visibility:visible !important;opacity:1 !important;}' +
-        ".cb-slot-scroll-btn{position:fixed;right:12px;bottom:74px;z-index:990;height:30px;padding:0 10px;border:1px solid #262626;border-radius:4px;background:#141414;color:#FAFAFA;font-size:10.5px;font-weight:700;letter-spacing:0.05em;cursor:pointer;display:none;align-items:center;}" +
+        ".cb-slot-scroll-btn{position:fixed;right:12px;bottom:74px;z-index:990;height:30px;padding:0 10px;border:1px solid var(--fc-border,#262626);border-radius:var(--fc-radius,4px);background:var(--fc-surface,#141414);color:var(--fc-text,#FAFAFA);font-size:10.5px;font-weight:700;letter-spacing:0.05em;cursor:pointer;display:none;align-items:center;}" +
         ".cb-slot-scroll-btn.cb-visible{display:flex;}" +
-        ".cb-lite-embed{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;margin:4px 0;background:#141414;border:1px solid #262626;border-radius:8px;color:#FAFAFA;font-size:12px;cursor:pointer;}" +
+        ".cb-lite-embed{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;margin:4px 0;background:var(--fc-surface,#141414);border:1px solid var(--fc-border,#262626);border-radius:var(--fc-radius,8px);color:var(--fc-text,#FAFAFA);font-size:12px;cursor:pointer;}" +
         ".cb-lite-embed-meta{display:flex;flex-direction:column;min-width:0;}" +
-        ".cb-lite-embed-host{color:#FAFAFA;font-weight:700;font-size:12px;}" +
-        ".cb-lite-embed-hint{color:#A1A1AA;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
-        ".cb-lite-embed-btn{border:1px solid #FFFFFF;background:#FFFFFF;color:#0A0A0A;border-radius:4px;padding:4px 8px;font-size:10.5px;font-weight:700;flex-shrink:0;}" +
-        ".cb-platform-badge{display:inline-flex;align-items:center;margin-left:4px;padding:1px 4px;border:1px solid #262626;border-radius:3px;background:#141414;color:#A1A1AA;font-size:9px;font-weight:700;line-height:1.1;vertical-align:middle;}" +
+        ".cb-lite-embed-host{color:var(--fc-text,#FAFAFA);font-weight:700;font-size:12px;}" +
+        ".cb-lite-embed-hint{color:var(--fc-text-secondary,#A1A1AA);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+        ".cb-lite-embed-btn{border:1px solid var(--fc-accent,#E31B1B);background:var(--fc-accent,#E31B1B);color:var(--fc-accent-ink,#FFFFFF);border-radius:4px;padding:4px 8px;font-size:10.5px;font-weight:700;flex-shrink:0;}" +
+        ".cb-platform-badge{display:inline-flex;align-items:center;margin-left:4px;padding:1px 4px;border:1px solid var(--fc-border,#262626);border-radius:3px;background:var(--fc-surface,#141414);color:var(--fc-text-secondary,#A1A1AA);font-size:9px;font-weight:700;line-height:1.1;vertical-align:middle;}" +
         "#fc-native-send-btn{width:30px;height:30px;min-width:30px;max-width:30px;padding:0;margin:0 0 0 4px;display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 30px;border:0;border-radius:var(--fc-radius,8px);background:var(--fc-accent,#E31B1B);color:var(--fc-accent-ink,#FFFFFF);opacity:0.4;cursor:pointer;box-sizing:border-box;}" +
         "#fc-native-send-btn.fc-send-ready{opacity:1;}" +
         "#fc-native-send-btn:active{transform:scale(0.94);}" +
@@ -1598,14 +1626,40 @@
             '[data-cb-self="false"] [class*="repliedMessage_"]{margin-left:0 !important;margin-bottom:2px !important;max-width:92% !important;}' +
             '[data-cb-self="false"] [class*="repliedMessage_"]::before{left:-27px !important;width:22px !important;top:50% !important;bottom:-4px !important;}',
         onMount: function (ctx) {
+            var cachedMyId = "";
+            var cachedMyName = "";
+            function getFiberAuthorId(el) {
+                try {
+                    var keys = Object.keys(el);
+                    var fKey = "";
+                    for (var k = 0; k < keys.length; k++) {
+                        if (keys[k].indexOf("__reactFiber$") === 0 || keys[k].indexOf("__reactInternalInstance$") === 0) {
+                            fKey = keys[k];
+                            break;
+                        }
+                    }
+                    if (!fKey) return "";
+                    var cur = el[fKey];
+                    for (var d = 0; cur && d < 5; d++) {
+                        var msg = cur.memoizedProps && cur.memoizedProps.message;
+                        if (msg && msg.author && msg.author.id) return String(msg.author.id);
+                        cur = cur.return;
+                    }
+                } catch (_e) {}
+                return "";
+            }
+
             ctx.setStat("WAITING", 0, "Đang tìm tên/ID tài khoản…");
             ctx.addDomPass(function () {
                 var lastAuthorSelf = false;
                 var userStore = ctx.findStore("UserStore");
+                var msgStore = ctx.findStore("MessageStore");
                 var me = null;
                 try { me = userStore && userStore.getCurrentUser ? userStore.getCurrentUser() : null; } catch (_e) {}
                 var myName = me ? (me.globalName || me.username || "") : "";
                 var myId = me ? String(me.id || "") : "";
+                if (myId) cachedMyId = myId; else if (cachedMyId) myId = cachedMyId;
+                if (myName) cachedMyName = myName; else if (cachedMyName) myName = cachedMyName;
                 if (!myName && !myId) {
                     // Safe DOM fallback from bottom account panel (no token read!)
                     var panelName = document.querySelector('[class*="panels_"] [class*="nameTag_"] [class*="panelTitle_"], [class*="panels_"] [class*="title_"], [class*="panels_"] [class*="nameTag_"] > div:first-child');
@@ -1617,6 +1671,8 @@
                         var avAria = document.querySelector('[class*="panels_"] [aria-label*=","]');
                         if (avAria) myName = String(avAria.getAttribute("aria-label") || "").split(",")[0].trim();
                     }
+                    if (myId) cachedMyId = myId;
+                    if (myName) cachedMyName = myName;
                 }
                 if (!myName && !myId) {
                     ctx.setStat("WAITING", 0, "Chưa tìm thấy ID/tên tài khoản hiện tại");
@@ -1627,12 +1683,36 @@
                 var aligned = 0;
                 for (var i = 0; i < items.length; i++) {
                     var el = items[i];
-                    var authorEl = el.querySelector('[class*="username_"]');
-                    if (authorEl) {
-                        var txt = (authorEl.textContent || "").trim();
-                        var authorImg = el.querySelector('img[src*="/avatars/"]');
-                        var imgMatch = !!(myId && authorImg && (authorImg.src || "").indexOf("/avatars/" + myId + "/") >= 0);
-                        lastAuthorSelf = imgMatch || (!!myName && txt === myName);
+                    var resolved = null;
+                    // Priority 1: MessageStore lookup by exact chat-messages-<chId>-<msgId> (handles grouped top-of-scroller msgs!)
+                    if (myId && msgStore && typeof msgStore.getMessage === "function") {
+                        var idMatch = String(el.id || "").match(/chat-messages-(\d+)-(\d+)/);
+                        if (idMatch) {
+                            try {
+                                var storeMsg = msgStore.getMessage(idMatch[1], idMatch[2]);
+                                if (storeMsg && storeMsg.author && storeMsg.author.id) {
+                                    resolved = String(storeMsg.author.id) === myId;
+                                }
+                            } catch (_eS) {}
+                        }
+                    }
+                    // Priority 2: Shallow React Fiber message.author.id
+                    if (resolved === null && myId) {
+                        var fiberAuthorId = getFiberAuthorId(el);
+                        if (fiberAuthorId) resolved = (fiberAuthorId === myId);
+                    }
+                    // Priority 3: DOM avatar Snowflake / display name fallback
+                    if (resolved === null) {
+                        var authorEl = el.querySelector('[class*="username_"]');
+                        if (authorEl) {
+                            var txt = (authorEl.textContent || "").trim();
+                            var authorImg = el.querySelector('img[src*="/avatars/"]');
+                            var imgMatch = !!(myId && authorImg && (authorImg.src || "").indexOf("/avatars/" + myId + "/") >= 0);
+                            resolved = imgMatch || (!!myName && txt === myName);
+                        }
+                    }
+                    if (resolved !== null) {
+                        lastAuthorSelf = resolved;
                     }
                     el.setAttribute("data-cb-self", lastAuthorSelf ? "true" : "false");
                     aligned += 1;
@@ -2222,6 +2302,7 @@
         onChannelSelect: onSpaNavigation,
         dismissActiveOverlay: dismissActiveOverlay,
         triggerSend: triggerComposerSend,
+        syncSendButtonState: syncSendButtonState,
         __booted: false,
         startInspector: startInspector,
         verifyState: verifyState,
