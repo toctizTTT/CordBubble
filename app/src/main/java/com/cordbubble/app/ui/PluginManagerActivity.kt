@@ -272,6 +272,8 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        ioExecutor.shutdownNow()
         CordBubbleApp.instance.unregisterStyleListener(this)
         super.onDestroy()
     }
@@ -856,11 +858,5 @@ class PluginManagerActivity : AppCompatActivity(), CordBubbleApp.StyleChangeList
                     .show()
             }
         }
-    }
-
-    override fun onDestroy() {
-        mainHandler.removeCallbacksAndMessages(null)
-        ioExecutor.shutdownNow()
-        super.onDestroy()
     }
 }
