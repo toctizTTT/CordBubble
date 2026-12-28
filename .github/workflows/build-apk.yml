@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Verify JS Runtime (7/7 assertions)
+      - name: Verify JS Runtime (9/9 assertions)
         run: node scripts/verify_js_runtime.mjs
 
       - name: Set up JDK 17

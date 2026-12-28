@@ -172,12 +172,32 @@ mockMessageItem.querySelector = (sel) => {
 mockMessageItem.closest = (sel) => (sel.includes("chat-messages-") ? mockMessageItem : null);
 mockChatHeader.closest = (sel) => (sel.includes("chat-messages-") ? mockMessageItem : null);
 mockChatHeader.querySelector = (sel) => (sel.includes("cb-created-tag") ? mockChatHeader.children.find((c) => c.className === "cb-created-tag") || null : null);
+const createdById = new Map();
+const mockComposerButtons = makeEl("div");
+const mockTextbox = makeEl("div");
+mockTextbox.setAttribute("role", "textbox");
+mockTextbox.setAttribute("contenteditable", "true");
+mockTextbox.textContent = "Test send msg";
+const sendEvents = [];
+mockTextbox.dispatchEvent = (ev) => { sendEvents.push({ type: ev.type, key: ev.key, keyCode: ev.keyCode }); return true; };
+mockTextbox.focus = () => {};
+let mockDialogOpen = false;
+const escEvents = [];
+let dialogCloseClicked = false;
+const mockDialogCloseBtn = makeEl("button");
+mockDialogCloseBtn.click = () => { dialogCloseClicked = true; };
+const mockDialog = makeEl("div");
+mockDialog.setAttribute("role", "dialog");
+mockDialog.getBoundingClientRect = () => ({ width: 320, height: 420 });
+mockDialog.dispatchEvent = (ev) => { escEvents.push({ type: ev.type, key: ev.key, keyCode: ev.keyCode }); return true; };
+mockDialog.querySelector = (sel) => (sel.includes("Close") ? mockDialogCloseBtn : null);
 const origMakeEl = makeEl;
 const doc = {
   readyState: "loading",
   head: null,
   documentElement: null,
   body: null,
+  activeElement: null,
   title: "Discord",
   addEventListener(type, fn) {
     if (!domListeners.has(type)) domListeners.set(type, []);
@@ -186,27 +206,42 @@ const doc = {
   removeEventListener: () => {},
   dispatchEvent: () => {},
   querySelector: (sel) => {
+    if (sel.includes("buttons_")) return mockComposerButtons;
+    if (sel.includes('role="textbox"')) return mockTextbox;
     if (sel.includes("form_")) return mockComposerForm;
     return null;
   },
   querySelectorAll: (sel) => {
     if (sel.includes("cb-created-tag")) return [];
+    if (sel.includes('role="dialog"') && mockDialogOpen) return [mockDialog];
     if (sel.includes("h3[class*=\"header_\"]")) return [mockChatHeader];
     if (sel.includes("chat-messages-")) return [mockMessageItem];
     if (sel.includes("userPopout")) return [mockPopout];
     return [];
   },
-  getElementById: (id) => createdStyles.get(id) || null,
+  getElementById: (id) => createdStyles.get(id) || createdById.get(id) || null,
   getElementsByTagName: () => [],
   createElement: (tag) => {
     const el = origMakeEl(tag);
-    if (tag === "style") {
-      let _id = "";
-      Object.defineProperty(el, "id", {
-        get: () => _id,
-        set: (v) => { _id = String(v); createdStyles.set(_id, el); }
-      });
-    }
+    const origAddEv = el.addEventListener;
+    el._ev = new Map();
+    el.addEventListener = (t, fn) => {
+      if (!el._ev.has(t)) el._ev.set(t, []);
+      el._ev.get(t).push(fn);
+      origAddEv(t, fn);
+    };
+    el.click = () => {
+      for (const fn of el._ev.get("click") || []) fn({ preventDefault() {}, stopPropagation() {} });
+    };
+    let _id = "";
+    Object.defineProperty(el, "id", {
+      get: () => _id,
+      set: (v) => {
+        _id = String(v);
+        createdById.set(_id, el);
+        if (tag === "style") createdStyles.set(_id, el);
+      }
+    });
     return el;
   }
 };
@@ -399,8 +434,34 @@ for (const t of pendingTimers.splice(0, pendingTimers.length)) {
 const fake661 = posted.filter((p) => p.type === "incoming_message_notification" || (p.type === "unread" && p.count === 661));
 check(7, "document.title='(661) Discord' sends 0 fake notifications or 661 badges", fake661.length === 0, JSON.stringify(fake661));
 
+// Test 8: dismissActiveOverlay() returns true & dispatches Escape when dialog open, false when closed
+mockDialogOpen = false;
+const dismissedClosed = core.dismissActiveOverlay();
+mockDialogOpen = true;
+escEvents.length = 0;
+dialogCloseClicked = false;
+const dismissedOpen = core.dismissActiveOverlay();
+mockDialogOpen = false;
+const hasEscKey = escEvents.some((e) => e.type === "keydown" && e.key === "Escape" && e.keyCode === 27);
+check(8, "dismissActiveOverlay() returns true + Escape when dialog open, false when closed", dismissedClosed === false && dismissedOpen === true && hasEscKey && dialogCloseClicked === true, `closed=${dismissedClosed}, open=${dismissedOpen}, esc=${hasEscKey}, closeClick=${dialogCloseClicked}`);
+
+// Test 9: fc-native-send-btn mounted in composerButtons, lights up on text, dispatches Enter cleanly on click
+const sendBtn = createdById.get("fc-native-send-btn");
+let sendErr = null;
+sendEvents.length = 0;
+try {
+  if (sendBtn) sendBtn.click();
+} catch (e) {
+  sendErr = e;
+}
+const sendBtnInButtons = !!(sendBtn && mockComposerButtons.children.includes(sendBtn));
+const sendBtnReady = !!(sendBtn && sendBtn.classList.contains("fc-send-ready"));
+const enterSeqOk = sendEvents.some((e) => e.type === "keydown" && e.key === "Enter" && e.keyCode === 13)
+  && sendEvents.some((e) => e.type === "keyup" && e.key === "Enter" && e.keyCode === 13);
+check(9, "fc-native-send-btn mounts in buttons_ row, marks ready & dispatches Enter without error", !sendErr && sendBtnInButtons && sendBtnReady && enterSeqOk, `mounted=${sendBtnInButtons}, ready=${sendBtnReady}, events=${sendEvents.length}`);
+
 if (failed > 0) {
-  console.error(`\nFAILED ${failed}/7 JS runtime assertions!`);
+  console.error(`\nFAILED ${failed}/9 JS runtime assertions!`);
   process.exit(1);
 }
-console.log("\nALL 7/7 JS RUNTIME ASSERTIONS PASSED!");
+console.log("\nALL 9/9 JS RUNTIME ASSERTIONS PASSED!");

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.AttributeSet
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -15,9 +16,18 @@ class BackAwareFrameLayout @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     var onBackPressedListener: (() -> Boolean)? = null
+    var onOutsideTouchListener: (() -> Boolean)? = null
 
     private var backCallback: Any? = null
     private var backDownTracked = false
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            val handled = onOutsideTouchListener?.invoke() ?: false
+            if (handled) return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()

@@ -62,6 +62,8 @@ class DiscordWebEngine(
         fun onHapticRequested(kind: String) {}
         fun onSafeModeAutoTriggered(reason: String) {}
         fun onElementSelectorPicked(selector: String) {}
+        fun onHideKeyboardRequested() {}
+        fun onInputFocusChanged(focused: Boolean) {}
     }
 
     data class CurrentChannelInfo(
@@ -515,6 +517,12 @@ class DiscordWebEngine(
                             listener.onElementSelectorPicked(selector)
                         }
                     }
+                    "request_hide_keyboard" -> {
+                        listener.onHideKeyboardRequested()
+                    }
+                    "input_focus_state" -> {
+                        listener.onInputFocusChanged(obj.optBoolean("focused", false))
+                    }
                     "bridge_ready" -> {
                         applyCoreBootConfigNow()
                         applyCompactCssNow()
@@ -612,6 +620,22 @@ class DiscordWebEngine(
             loadStartupChannelOrHome()
         } else {
             webView.reload()
+        }
+    }
+
+    fun dismissActiveOverlay(callback: (Boolean) -> Unit) {
+        if (isHibernated) {
+            callback(false)
+            return
+        }
+        try {
+            webView.evaluateJavascript(
+                "(function(){ var c = window.__FloatCordCore; return !!(c && typeof c.dismissActiveOverlay === 'function' && c.dismissActiveOverlay()); })()"
+            ) { raw ->
+                callback(raw?.trim() == "true")
+            }
+        } catch (_: Exception) {
+            callback(false)
         }
     }
 

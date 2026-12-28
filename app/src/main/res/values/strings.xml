@@ -202,6 +202,7 @@
     <string name="cd_toggle_sidebar">Ẩn hoặc hiện danh sách máy chủ Discord</string>
     <string name="cd_pin_channel">Ghim kênh đang mở</string>
     <string name="cd_pinned_list">Danh sách kênh đã ghim</string>
+    <string name="cd_hide_keyboard">Hạ bàn phím</string>
     <string name="menu_manage_pinned">Quản lý kênh đã ghim</string>
     <string name="msg_sidebar_hidden">Đã ẩn cột máy chủ để chỉ hiện khung tin nhắn</string>
     <string name="msg_sidebar_shown">Đã hiện lại cột máy chủ Discord</string>

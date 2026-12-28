@@ -113,6 +113,7 @@ class BubbleOverlayService : Service(),
     }
     private var btnPanelPin: ImageButton? = null
     private var btnPanelSidebar: ImageButton? = null
+    private var btnPanelHideKeyboard: ImageButton? = null
     private var panelProgress: ProgressBar? = null
     private var sessionWarningBanner: LinearLayout? = null
     private var clipboardSuggestBanner: LinearLayout? = null
@@ -167,6 +168,8 @@ class BubbleOverlayService : Service(),
     private var isPanelAttached = false
     private var currentImeBottomPx = 0
     private var currentSystemBarBottomPx = 0
+    private var isWebInputFocused = false
+    private var lastKeyboardHideMs = 0L
 
     private var unreadCount = 0
     private var hasUnreadDot = false
@@ -331,6 +334,7 @@ class BubbleOverlayService : Service(),
                 panelParams.flags = (panelParams.flags or
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) and
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv() and
                     WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
                 panelParams.dimAmount = 0f
                 safeUpdateWindowView(pView, panelParams, isPanelAttached)
@@ -344,9 +348,10 @@ class BubbleOverlayService : Service(),
             if (isDestroyed || !isAwaitingFilePicker) return@post
             isAwaitingFilePicker = false
             panelView?.let { pView ->
-                panelParams.flags = panelParams.flags and
+                panelParams.flags = (panelParams.flags and
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()) or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                 applyPanelScrimDim(AppPrefs.styleConfig)
                 safeUpdateWindowView(pView, panelParams, isPanelAttached)
             }
@@ -364,9 +369,10 @@ class BubbleOverlayService : Service(),
     private fun recoverFromStuckFilePicker() {
         FilePickerProxyActivity.cancelPendingCallback()
         isAwaitingFilePicker = false
-        panelParams.flags = panelParams.flags and
+        panelParams.flags = (panelParams.flags and
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()) or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         applyPanelScrimDim(AppPrefs.styleConfig)
         expandPanel()
     }
@@ -544,6 +550,8 @@ class BubbleOverlayService : Service(),
         }
         btnPanelPin = pView.findViewById(R.id.btnPanelPin)
         btnPanelSidebar = pView.findViewById(R.id.btnPanelSidebar)
+        btnPanelHideKeyboard = pView.findViewById(R.id.btnPanelHideKeyboard)
+        btnPanelHideKeyboard?.setOnClickListener { hideKeyboardCleanly() }
         panelProgress = pView.findViewById(R.id.panelProgress)
         sessionWarningBanner = pView.findViewById(R.id.sessionWarningBanner)
         clipboardSuggestBanner = pView.findViewById(R.id.clipboardSuggestBanner)
@@ -564,20 +572,48 @@ class BubbleOverlayService : Service(),
         channelTabScroll = pView.findViewById(R.id.channelTabScroll)
         channelTabContainer = pView.findViewById(R.id.channelTabContainer)
         panelHeader = pView.findViewById(R.id.panelHeader)
+        panelHeader?.setOnClickListener {
+            if (currentImeBottomPx > 0 || isWebInputFocused) hideKeyboardCleanly()
+        }
+        tvPanelTitle?.setOnClickListener {
+            if (currentImeBottomPx > 0 || isWebInputFocused) hideKeyboardCleanly()
+        }
         panelBodyRow = pView.findViewById(R.id.panelBodyRow)
         webViewHostWrap = pView.findViewById(R.id.webViewHostWrap)
         webViewContainer = pView.findViewById(R.id.webViewContainer)
         setupLandscapeSideColumn(pView)
 
+        pView.onOutsideTouchListener = {
+            if (isPanelExpanded && !isAwaitingFilePicker) {
+                val now = System.currentTimeMillis()
+                if (currentImeBottomPx > 0 || isWebInputFocused) {
+                    hideKeyboardCleanly()
+                } else if (now - lastKeyboardHideMs > 280L) {
+                    collapsePanel()
+                }
+                true
+            } else {
+                false
+            }
+        }
+
         pView.onBackPressedListener = {
             if (isPanelExpanded) {
                 if (currentImeBottomPx > 0) {
-                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.hideSoftInputFromWindow(pView.windowToken, 0)
+                    // Tier 1: Dismiss keyboard only
+                    hideKeyboardCleanly()
                     true
                 } else {
-                    val handledByWeb = webEngine?.goBackInPage() ?: false
-                    if (!handledByWeb) {
+                    // Tier 2: Dismiss active Discord popup/modal/Apps Launcher/Emoji/Search
+                    val engine = webEngine
+                    if (engine != null) {
+                        engine.dismissActiveOverlay { dismissed ->
+                            // Tier 3: Collapse panel only when no keyboard and no popup remain
+                            if (!dismissed && !isDestroyed && isPanelExpanded) {
+                                collapsePanel()
+                            }
+                        }
+                    } else {
                         collapsePanel()
                     }
                     true
@@ -614,6 +650,7 @@ class BubbleOverlayService : Service(),
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -631,6 +668,10 @@ class BubbleOverlayService : Service(),
             val changed = (imeBottom != currentImeBottomPx) || (sysBottom != currentSystemBarBottomPx)
             currentImeBottomPx = imeBottom
             currentSystemBarBottomPx = sysBottom
+            btnPanelHideKeyboard?.visibility = if (imeBottom > 0) View.VISIBLE else View.GONE
+            if (imeBottom == 0 && System.currentTimeMillis() - lastKeyboardHideMs < 600L) {
+                isWebInputFocused = false
+            }
             if (changed && isPanelExpanded && !isAwaitingFilePicker) {
                 updatePanelGeometry()
             }
@@ -1675,6 +1716,8 @@ class BubbleOverlayService : Service(),
         if (!isPanelExpanded) return
         isPanelExpanded = false
         currentImeBottomPx = 0
+        isWebInputFocused = false
+        btnPanelHideKeyboard?.visibility = View.GONE
 
         webEngine?.setBubbleCollapsed(true)
         webEngine?.setPanelVisible(false)
@@ -2078,6 +2121,34 @@ class BubbleOverlayService : Service(),
         applyStyleHotReload()
     }
 
+    private fun hideKeyboardCleanly() {
+        lastKeyboardHideMs = System.currentTimeMillis()
+        isWebInputFocused = false
+        val wv = webEngine?.webView
+        wv?.evaluateJavascript(
+            "try{document.activeElement&&document.activeElement.blur&&document.activeElement.blur();window.getSelection&&window.getSelection().removeAllRanges&&window.getSelection().removeAllRanges();}catch(_e){}",
+            null
+        )
+        wv?.clearFocus()
+        panelView?.clearFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val token = wv?.windowToken ?: panelView?.windowToken
+        if (token != null) {
+            imm?.hideSoftInputFromWindow(token, 0)
+        }
+        btnPanelHideKeyboard?.visibility = View.GONE
+    }
+
+    override fun onHideKeyboardRequested() {
+        if (isPanelExpanded && !isAwaitingFilePicker) {
+            hideKeyboardCleanly()
+        }
+    }
+
+    override fun onInputFocusChanged(focused: Boolean) {
+        isWebInputFocused = focused
+    }
+
     override fun onElementSelectorPicked(selector: String) {
         Toast.makeText(themedContext, getString(R.string.msg_inspector_copied, selector), Toast.LENGTH_LONG).show()
     }
@@ -2138,6 +2209,7 @@ class BubbleOverlayService : Service(),
         bubbleView?.setOnTouchListener(null)
         panelView?.let { pView ->
             pView.onBackPressedListener = null
+            pView.onOutsideTouchListener = null
             ViewCompat.setOnApplyWindowInsetsListener(pView, null)
         }
 

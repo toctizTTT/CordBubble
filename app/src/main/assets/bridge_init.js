@@ -803,10 +803,64 @@
         sendRouteUpdate(true);
     };
 
+    var kbTapStart = null;
+    function installKeyboardDismissHooks() {
+        try {
+            var isEditable = function (el) {
+                if (!el || el.nodeType !== 1) return false;
+                var tag = String(el.tagName || "").toUpperCase();
+                if (tag === "INPUT" || tag === "TEXTAREA") return true;
+                if (el.getAttribute && el.getAttribute("role") === "textbox") return true;
+                if (el.getAttribute && el.getAttribute("contenteditable") === "true") return true;
+                return false;
+            };
+            document.addEventListener("focusin", function (e) {
+                if (isEditable(e.target)) postToNative({ type: "input_focus_state", focused: true });
+            }, true);
+            document.addEventListener("focusout", function (e) {
+                if (isEditable(e.target)) {
+                    setTimeout(function () {
+                        if (!isEditable(document.activeElement)) {
+                            postToNative({ type: "input_focus_state", focused: false });
+                        }
+                    }, 80);
+                }
+            }, true);
+            document.addEventListener("pointerdown", function (e) {
+                if (e.pointerType === "mouse" && e.button !== 0) { kbTapStart = null; return; }
+                kbTapStart = { x: e.clientX || 0, y: e.clientY || 0, t: Date.now(), target: e.target };
+            }, { passive: true, capture: true });
+            document.addEventListener("pointerup", function (e) {
+                var st = kbTapStart;
+                kbTapStart = null;
+                if (!st) return;
+                var dx = (e.clientX || 0) - st.x;
+                var dy = (e.clientY || 0) - st.y;
+                if ((dx * dx + dy * dy) >= 64 || (Date.now() - st.t) >= 260) return;
+                var t = st.target;
+                if (!t || !t.closest) return;
+                if (!t.closest('[class*="messagesWrapper_"], [class*="scroller_"], [data-list-id="chat-messages"]')) return;
+                if (t.closest('a, button, input, textarea, select, [role="textbox"], [contenteditable="true"], img, video, audio, [class*="spoiler"], [class*="channelTextArea_"], [class*="form_"], .cb-msg-bar, .cb-tr-btn, #fc-native-send-btn, .fc-overlay-close-btn')) return;
+                try {
+                    if (document.activeElement && typeof document.activeElement.blur === "function") {
+                        document.activeElement.blur();
+                    }
+                    if (window.getSelection && window.getSelection().removeAllRanges) {
+                        window.getSelection().removeAllRanges();
+                    }
+                } catch (_e) {}
+                postToNative({ type: "request_hide_keyboard" });
+            }, { passive: true, capture: true });
+        } catch (err) {
+            recordBootErr("kbHooks", err);
+        }
+    }
+
     function boot() {
         try { ensureFreezeStyle(); } catch (e) { recordBootErr("bootFreeze", e); }
         try { attachTitleObserver(); } catch (e) { recordBootErr("bootTitle", e); }
         try { attachDomMessageObserver(); } catch (e) { recordBootErr("bootDomObs", e); }
+        try { installKeyboardDismissHooks(); } catch (e) { recordBootErr("bootKb", e); }
         try { sendRouteUpdate(true); } catch (e) { recordBootErr("bootRoute", e); }
         try { startHeartbeat(); } catch (e) { recordBootErr("bootHb", e); }
         window.__cbBridgeBooted = true;

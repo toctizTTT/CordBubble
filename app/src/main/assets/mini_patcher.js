@@ -341,7 +341,13 @@
         ".cb-lite-embed-host{color:#FAFAFA;font-weight:700;font-size:12px;}" +
         ".cb-lite-embed-hint{color:#A1A1AA;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
         ".cb-lite-embed-btn{border:1px solid #FFFFFF;background:#FFFFFF;color:#0A0A0A;border-radius:4px;padding:4px 8px;font-size:10.5px;font-weight:700;flex-shrink:0;}" +
-        ".cb-platform-badge{display:inline-flex;align-items:center;margin-left:4px;padding:1px 4px;border:1px solid #262626;border-radius:3px;background:#141414;color:#A1A1AA;font-size:9px;font-weight:700;line-height:1.1;vertical-align:middle;}";
+        ".cb-platform-badge{display:inline-flex;align-items:center;margin-left:4px;padding:1px 4px;border:1px solid #262626;border-radius:3px;background:#141414;color:#A1A1AA;font-size:9px;font-weight:700;line-height:1.1;vertical-align:middle;}" +
+        "#fc-native-send-btn{width:30px;height:30px;min-width:30px;max-width:30px;padding:0;margin:0 0 0 4px;display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 30px;border:0;border-radius:var(--fc-radius,8px);background:var(--fc-accent,#E31B1B);color:var(--fc-accent-ink,#FFFFFF);opacity:0.4;cursor:pointer;box-sizing:border-box;}" +
+        "#fc-native-send-btn.fc-send-ready{opacity:1;}" +
+        "#fc-native-send-btn:active{transform:scale(0.94);}" +
+        "#fc-native-send-btn svg{width:16px;height:16px;fill:currentColor;pointer-events:none;display:block;}" +
+        ".fc-overlay-close-btn{position:absolute;top:8px;right:8px;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;display:inline-flex;align-items:center;justify-content:center;z-index:99999;border-radius:6px;background:var(--fc-surface,#141414);color:var(--fc-text,#FAFAFA);border:1px solid var(--fc-border,#262626);font-size:16px;font-weight:700;line-height:1;cursor:pointer;}" +
+        ".fc-overlay-close-btn:active{opacity:0.75;}";
     var compactCssEnabled = false;
     var compactCssText = "";
     var pendingStyleFlushBound = false;
@@ -426,6 +432,7 @@
         var text = th.textPrimary || "#FAFAFA";
         var textSec = th.textSecondary || "#A1A1AA";
         var accent = th.accent || t.accent || "#E31B1B";
+        var accentInk = th.accentInk || t.accentInk || "#FFFFFF";
         var chatSelfBg = th.chatSelfBg || t.chatSelfBg || input;
         var chatOtherBg = th.chatOtherBg || t.chatOtherBg || surface;
         var radius = t.radius || "8px";
@@ -447,7 +454,7 @@
             "--fc-canvas:" + bg + ";--fc-surface:" + surface + ";--fc-surface-elevated:" + input + ";" +
             "--fc-chat-self-bg:" + chatSelfBg + ";--fc-chat-other-bg:" + chatOtherBg + ";" +
             "--fc-border:" + border + ";--fc-text:" + text + ";--fc-text-secondary:" + textSec + ";" +
-            "--fc-accent:" + accent + ";--fc-radius:" + radius + ";--fc-font:" + fontVar + ";" +
+            "--fc-accent:" + accent + ";--fc-accent-ink:" + accentInk + ";--fc-radius:" + radius + ";--fc-font:" + fontVar + ";" +
             "--cb-bg:" + bg + ";--cb-input:" + input + ";--cb-accent:" + accent + ";" +
             "--cb-text-scale:" + Number(t.textScale || 95) + "%;--cb-radius:" + radius + ";" +
             "}";
@@ -714,8 +721,215 @@
         diagnostics.mountedSlots = out;
     }
 
+    // ---- Dedicated Native-Feel Send Button + Smart Overlay Escape Hatch ----
+    var ACTIVE_OVERLAY_SEL =
+        '[class*="layerContainer_"] [role="dialog"],' +
+        '[class*="popout_"],' +
+        '[class*="drawerSizingWrapper_"],' +
+        '[class*="appLauncher"],' +
+        '[class*="contentWrapper_"],' +
+        '[class*="emojiPicker_"],' +
+        '[class*="modal_"],' +
+        '[class*="autocomplete_"]';
+    var sendInputHooked = false;
+
+    function isOverlayVisible(el) {
+        if (!el || el.nodeType !== 1) return false;
+        try {
+            var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+            if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0")) return false;
+        } catch (_e) {}
+        if (typeof el.getBoundingClientRect === "function") {
+            try {
+                var r = el.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) return false;
+            } catch (_e) {}
+        }
+        return true;
+    }
+
+    function createKeyEvent(type, key, code, keyCode) {
+        var opts = { key: key, code: code, keyCode: keyCode, which: keyCode, shiftKey: false, bubbles: true, cancelable: true };
+        try {
+            if (typeof KeyboardEvent === "function") return new KeyboardEvent(type, opts);
+        } catch (_e) {}
+        var ev = new Event(type, { bubbles: true, cancelable: true });
+        ev.key = key; ev.code = code; ev.keyCode = keyCode; ev.which = keyCode; ev.shiftKey = false;
+        return ev;
+    }
+
+    function dismissActiveOverlay() {
+        try {
+            var nodes = document.querySelectorAll(ACTIVE_OVERLAY_SEL);
+            var active = [];
+            for (var i = 0; i < nodes.length; i++) {
+                if (isOverlayVisible(nodes[i])) active.push(nodes[i]);
+            }
+            if (active.length === 0) return false;
+            var top = active[active.length - 1];
+            var escTargets = [document.activeElement, top, window];
+            for (var j = 0; j < escTargets.length; j++) {
+                var tgt = escTargets[j];
+                if (tgt && typeof tgt.dispatchEvent === "function") {
+                    try { tgt.dispatchEvent(createKeyEvent("keydown", "Escape", "Escape", 27)); } catch (_e) {}
+                }
+            }
+            var clickedClose = false;
+            var closeBtn = top.querySelector ? top.querySelector('[aria-label="Close" i], [aria-label="Đóng" i], [class*="closeButton_"]') : null;
+            if (closeBtn && typeof closeBtn.click === "function") {
+                try { closeBtn.click(); clickedClose = true; } catch (_e) {}
+            }
+            if (!clickedClose) {
+                var backdrop = document.querySelector('[class*="backdrop_"]');
+                if (backdrop && isOverlayVisible(backdrop) && typeof backdrop.click === "function") {
+                    try { backdrop.click(); } catch (_e) {}
+                }
+            }
+            return true;
+        } catch (err) {
+            recordError("dismissOverlay", err);
+            return false;
+        }
+    }
+
+    function ensureOverlayCloseButtons() {
+        try {
+            var vw = Number(window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 360);
+            var nodes = document.querySelectorAll(ACTIVE_OVERLAY_SEL);
+            for (var i = 0; i < nodes.length; i++) {
+                var ov = nodes[i];
+                if (!isOverlayVisible(ov)) continue;
+                var cls = String(ov.className || "");
+                if (cls.indexOf("autocomplete_") >= 0) continue;
+                if (ov.querySelector && ov.querySelector('.fc-overlay-close-btn, [aria-label="Close" i], [aria-label="Đóng" i], [class*="closeButton_"]')) continue;
+                if (typeof ov.getBoundingClientRect === "function") {
+                    var r = ov.getBoundingClientRect();
+                    if (r.width < vw * 0.75 || r.height < 160) continue;
+                } else {
+                    continue;
+                }
+                try {
+                    var cs = window.getComputedStyle ? window.getComputedStyle(ov) : null;
+                    if (cs && cs.position === "static" && ov.style) ov.style.position = "relative";
+                } catch (_e) {}
+                var xBtn = document.createElement("button");
+                xBtn.type = "button";
+                xBtn.className = "fc-overlay-close-btn";
+                xBtn.setAttribute("aria-label", "Đóng");
+                xBtn.textContent = "×";
+                xBtn.addEventListener("pointerdown", function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+                xBtn.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); dismissActiveOverlay(); });
+                ov.appendChild(xBtn);
+            }
+        } catch (_e) {}
+    }
+
+    function getComposerTextbox() {
+        return document.querySelector('[class*="channelTextArea_"] [role="textbox"][contenteditable="true"], [role="textbox"][contenteditable="true"]');
+    }
+
+    function syncSendButtonState(btnOpt) {
+        var btn = btnOpt || document.getElementById("fc-native-send-btn");
+        if (!btn) return;
+        var box = getComposerTextbox();
+        var txt = box ? String(box.textContent || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim() : "";
+        var hasFile = !!document.querySelector('form[class*="form_"] [class*="channelAttachmentArea_"], form[class*="form_"] [class*="upload_"], form[class*="form_"] [class*="attachment_"]');
+        if (txt.length > 0 || hasFile) {
+            if (btn.classList && btn.classList.add) btn.classList.add("fc-send-ready");
+        } else {
+            if (btn.classList && btn.classList.remove) btn.classList.remove("fc-send-ready");
+        }
+    }
+
+    function triggerComposerSend() {
+        try {
+            var cands = document.querySelectorAll('[class*="channelTextArea_"] button[type="submit"], form[class*="form_"] button[type="submit"], [class*="submitButton_"], button[aria-label*="Send" i], button[aria-label*="Gửi" i]');
+            for (var i = 0; i < cands.length; i++) {
+                var sub = cands[i];
+                if (!sub || sub.id === "fc-native-send-btn" || sub.disabled) continue;
+                if (typeof sub.click === "function") {
+                    sub.click();
+                    setTimeout(function () { syncSendButtonState(null); }, 80);
+                    return true;
+                }
+            }
+            var box = getComposerTextbox();
+            if (!box) return false;
+            if (typeof box.focus === "function") box.focus();
+            var seq = ["keydown", "keypress", "keyup"];
+            for (var s = 0; s < seq.length; s++) {
+                if (typeof box.dispatchEvent === "function") {
+                    box.dispatchEvent(createKeyEvent(seq[s], "Enter", "Enter", 13));
+                }
+            }
+            setTimeout(function () { syncSendButtonState(null); }, 60);
+            setTimeout(function () { syncSendButtonState(null); }, 200);
+            return true;
+        } catch (err) {
+            recordError("sendBtn", err);
+            return false;
+        }
+    }
+
+    function buildSendIconNode() {
+        if (typeof document.createElementNS === "function") {
+            try {
+                var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+                svg.setAttribute("viewBox", "0 0 24 24");
+                svg.setAttribute("aria-hidden", "true");
+                var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+                p.setAttribute("d", "M2.01 21L23 12 2.01 3 2 10l15 2-15 2z");
+                svg.appendChild(p);
+                return svg;
+            } catch (_e) {}
+        }
+        var sp = document.createElement("span");
+        sp.textContent = "➤";
+        return sp;
+    }
+
+    function ensureNativeSendButton() {
+        try {
+            var host = queryFirst("composerButtons");
+            if (!host) return;
+            var existing = document.getElementById("fc-native-send-btn");
+            if (existing) {
+                if (existing.parentNode !== host) host.appendChild(existing);
+                syncSendButtonState(existing);
+                return;
+            }
+            var btn = document.createElement("button");
+            btn.id = "fc-native-send-btn";
+            btn.type = "button";
+            btn.setAttribute("aria-label", "Gửi tin nhắn");
+            btn.appendChild(buildSendIconNode());
+            btn.addEventListener("pointerdown", function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+            btn.addEventListener("mousedown", function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+            btn.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); triggerComposerSend(); });
+            host.appendChild(btn);
+            syncSendButtonState(btn);
+            if (!sendInputHooked) {
+                sendInputHooked = true;
+                var onEdit = function (ev) {
+                    var t = ev && ev.target;
+                    if (!t || !t.closest || t.closest('[class*="channelTextArea_"], form[class*="form_"]')) {
+                        syncSendButtonState(null);
+                    }
+                };
+                document.addEventListener("input", onEdit, true);
+                document.addEventListener("keyup", onEdit, true);
+                document.addEventListener("paste", function () { setTimeout(function () { syncSendButtonState(null); }, 40); }, true);
+                document.addEventListener("compositionend", onEdit, true);
+            }
+        } catch (err) {
+            recordError("ensureSendBtn", err);
+        }
+    }
+
     function runDomPass() {
         if (bootConfig.safeMode || isFrozen || !document.body) return;
+        ensureNativeSendButton();
+        ensureOverlayCloseButtons();
         for (var key in slots) {
             var desc = slots[key];
             if (document.querySelector('[data-cb-slot="' + key + '"]')) continue;
@@ -1020,10 +1234,11 @@
             '[aria-label*="Shop" i],[aria-label*="Cửa hàng" i],[aria-label*="Quest" i],[aria-label*="Nhiệm vụ" i],' +
             '[class*="nowPlayingColumn_"],[class*="upsellBanner_"],' +
             '[class*="nitroUpsell_"],[class*="premiumBanner_"],' +
-            '[class*="shopButton_"]{display:none !important;}',
+            '[class*="shopButton_"],' +
+            '[class*="channelAppLauncher_"],[class*="appLauncher_"],button[aria-label*="Apps" i],button[aria-label*="Ứng dụng" i],button[aria-label*="Activities" i]{display:none !important;}',
         onMount: function (ctx) {
             var countFn = function () {
-                var hits = document.querySelectorAll('[aria-label="Send a gift"],button[aria-label*="gift" i],button[aria-label*="quà" i],a[href="/store"],a[href="/shop"],a[href="/quest-home"],[class*="nowPlayingColumn_"],[class*="upsellBanner_"],[class*="nitroUpsell_"],[class*="premiumBanner_"],[class*="shopButton_"]').length;
+                var hits = document.querySelectorAll('[aria-label="Send a gift"],button[aria-label*="gift" i],button[aria-label*="quà" i],a[href="/store"],a[href="/shop"],a[href="/quest-home"],[class*="nowPlayingColumn_"],[class*="upsellBanner_"],[class*="nitroUpsell_"],[class*="premiumBanner_"],[class*="shopButton_"],[class*="channelAppLauncher_"],[class*="appLauncher_"],button[aria-label*="Apps" i],button[aria-label*="Ứng dụng" i],button[aria-label*="Activities" i]').length;
                 ctx.setStat("ACTIVE", hits, hits > 0 ? ("Đã ẩn " + hits + " nút/mục thừa") : "CSS đang chạy (không có nút Nitro ở màn này)");
             };
             countFn();
@@ -1870,6 +2085,8 @@
         },
         setOrientation: setOrientation,
         setBubbleCollapsed: function (c) { isBubbleCollapsed = !!c; },
+        dismissActiveOverlay: dismissActiveOverlay,
+        triggerSend: triggerComposerSend,
         __booted: false,
         startInspector: startInspector,
         verifyState: verifyState,
@@ -1908,6 +2125,7 @@
     };
     window.__FloatCordCore = coreApi;
     window.__CordBubbleCore = coreApi;
+    window.__fcDismissActiveOverlay = dismissActiveOverlay;
 
     // Boot early at DocumentStart — every step strictly isolated so NO single failure breaks core!
     try {
